@@ -7856,3 +7856,256 @@ textarea {
     flex-basis: 122px;
   }
 }
+/* =========================================================
+   NEXTVO – Glassy Sidebar / Nav Animations (V10 style)
+   Drop at the end of storefront.css
+   ========================================================= */
+
+/* ---------- Shared transition & glass helpers ---------- */
+:root {
+  --glass-shine: linear-gradient(
+    120deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.07) 50%,
+    transparent 75%
+  );
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ---------- 1. Sticky Header – stronger glass + soft lift ---------- */
+.app-site-header {
+  transition:
+    background 0.35s var(--ease-smooth),
+    border-color 0.35s var(--ease-smooth),
+    box-shadow 0.35s var(--ease-smooth);
+}
+
+.app-site-header:hover {
+  background: rgba(10, 14, 24, 0.9);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.28);
+}
+
+/* Search field glass shine on focus */
+.app-header-search input:focus {
+  outline: none;
+}
+
+.app-header-search {
+  transition: box-shadow 0.3s var(--ease-smooth), border-color 0.3s;
+}
+
+.app-header-search:focus-within {
+  border-color: rgba(109, 94, 252, 0.45);
+  box-shadow: 0 0 0 3px rgba(109, 94, 252, 0.15);
+}
+
+/* ---------- 2. Department Drawer – glassy entrance + item animations ---------- */
+.app-drawer {
+  /* already has transform transition – enhance timing */
+  transition:
+    transform 0.42s var(--ease-out-expo),
+    visibility 0.42s,
+    box-shadow 0.42s var(--ease-smooth) !important;
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  background: rgba(11, 16, 28, 0.88) !important; /* more transparent glass */
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.app-drawer.is-open {
+  box-shadow:
+    28px 0 80px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Backdrop soft blur + fade */
+.app-drawer-backdrop {
+  transition:
+    opacity 0.35s var(--ease-smooth),
+    visibility 0.35s,
+    backdrop-filter 0.35s !important;
+}
+
+.app-drawer-backdrop.is-open,
+.app-drawer-backdrop[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  backdrop-filter: blur(8px);
+}
+
+/* Drawer department items – hover + active */
+.drawer-department {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background 0.28s var(--ease-smooth),
+    border-color 0.28s,
+    transform 0.28s var(--ease-smooth);
+}
+
+.drawer-department::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--glass-shine);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.drawer-department:hover::before {
+  opacity: 1;
+}
+
+.drawer-department:hover {
+  background: rgba(255, 255, 255, 0.05);
+  transform: translateX(4px);
+}
+
+.drawer-department[open] {
+  background: rgba(109, 94, 252, 0.12) !important;
+  border-color: rgba(109, 94, 252, 0.35) !important;
+  box-shadow: 0 0 0 1px rgba(109, 94, 252, 0.15);
+}
+
+/* Left accent bar when open */
+.drawer-department[open]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 55%;
+  background: var(--app-gradient);
+  border-radius: 0 4px 4px 0;
+  animation: indicatorIn 0.32s var(--ease-out-expo) both;
+}
+
+@keyframes indicatorIn {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: 55%;
+    opacity: 1;
+  }
+}
+
+/* Staggered entrance for drawer items when opened */
+.app-drawer.is-open .drawer-department {
+  animation: drawerItemIn 0.5s var(--ease-out-expo) both;
+}
+
+.app-drawer.is-open .drawer-department:nth-child(1) { animation-delay: 0.04s; }
+.app-drawer.is-open .drawer-department:nth-child(2) { animation-delay: 0.08s; }
+.app-drawer.is-open .drawer-department:nth-child(3) { animation-delay: 0.12s; }
+.app-drawer.is-open .drawer-department:nth-child(4) { animation-delay: 0.16s; }
+.app-drawer.is-open .drawer-department:nth-child(5) { animation-delay: 0.20s; }
+.app-drawer.is-open .drawer-department:nth-child(6) { animation-delay: 0.24s; }
+.app-drawer.is-open .drawer-department:nth-child(7) { animation-delay: 0.28s; }
+.app-drawer.is-open .drawer-department:nth-child(8) { animation-delay: 0.32s; }
+
+@keyframes drawerItemIn {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ---------- 3. Mobile Bottom Nav – glassy + active glow ---------- */
+.mobile-bottom-nav {
+  transition: background 0.3s, box-shadow 0.3s;
+}
+
+.bottom-nav-item {
+  position: relative;
+  transition:
+    color 0.22s var(--ease-smooth),
+    background 0.22s var(--ease-smooth),
+    transform 0.22s var(--ease-smooth) !important;
+  border-radius: 14px;
+}
+
+.bottom-nav-item:hover,
+.bottom-nav-item:active {
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-2px);
+}
+
+.bottom-nav-item.is-active {
+  color: #f5f7ff !important;
+  background: rgba(109, 94, 252, 0.15);
+}
+
+/* Soft top indicator with gradient */
+.bottom-nav-item.is-active::before {
+  background: var(--app-gradient) !important;
+  height: 3px !important;
+  width: 28px !important;
+  top: 4px !important;
+  border-radius: 4px !important;
+  box-shadow: 0 0 12px rgba(109, 94, 252, 0.5);
+  animation: navIndicatorIn 0.35s var(--ease-out-expo) both;
+}
+
+@keyframes navIndicatorIn {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+  to {
+    width: 28px;
+    opacity: 1;
+  }
+}
+
+.bottom-nav-item.is-active .bottom-nav-icon-wrap {
+  color: #a78bfa !important;
+  filter: drop-shadow(0 4px 12px rgba(167, 139, 250, 0.45)) !important;
+  transform: scale(1.08);
+  transition: transform 0.25s var(--ease-out-expo);
+}
+
+/* Count badge pulse when present */
+.bottom-nav-count {
+  transition: transform 0.25s var(--ease-out-expo);
+}
+
+.bottom-nav-item:hover .bottom-nav-count,
+.bottom-nav-item.is-active .bottom-nav-count {
+  transform: scale(1.1);
+}
+
+/* ---------- 4. Extra polish – product cards & buttons (optional) ---------- */
+.product-card {
+  transition:
+    transform 0.35s var(--ease-smooth),
+    box-shadow 0.35s var(--ease-smooth);
+}
+
+.product-card:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+}
+
+.button {
+  transition:
+    transform 0.22s var(--ease-smooth),
+    box-shadow 0.22s,
+    background 0.22s !important;
+}
+
+.button:hover {
+  transform: translateY(-2px);
+}
+
+.button:active {
+  transform: scale(0.97);
+}
