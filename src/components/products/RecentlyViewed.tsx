@@ -6,8 +6,11 @@ import { verifyProducts } from "@/lib/catalog-browser";
 import { ProductGrid } from "@/components/products/ProductGrid";
 
 const KEY = "storefront.recently-viewed.v1";
+
 export function RecentlyViewed({ currentProduct }: { currentProduct?: Product } = {}) {
   const [items, setItems] = useState<Product[]>([]);
+  const currentId = currentProduct?.id;
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -15,13 +18,11 @@ export function RecentlyViewed({ currentProduct }: { currentProduct?: Product } 
         const value: unknown = JSON.parse(window.localStorage.getItem(KEY) || "[]");
         const priorIds = Array.isArray(value)
           ? [
-              ...new Set(
-                value.filter((id): id is string => typeof id === "string" && id !== currentProduct?.id),
-              ),
+              ...new Set(value.filter((id): id is string => typeof id === "string" && id !== currentId)),
             ].slice(0, 8)
           : [];
-        if (currentProduct) {
-          const nextIds = [currentProduct.id, ...priorIds].slice(0, 9);
+        if (currentId) {
+          const nextIds = [currentId, ...priorIds].slice(0, 9);
           window.localStorage.setItem(KEY, JSON.stringify(nextIds));
         }
         const recent = await verifyProducts(priorIds);
@@ -34,7 +35,8 @@ export function RecentlyViewed({ currentProduct }: { currentProduct?: Product } 
     return () => {
       cancelled = true;
     };
-  }, [currentProduct?.id]);
+  }, [currentId]);
+
   if (!items.length) return null;
   return (
     <section className="recently-viewed section-wrap">

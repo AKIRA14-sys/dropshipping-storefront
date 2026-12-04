@@ -13,3 +13,17 @@ export function formatPrice(amount: number, currencyCode = "NGN", locale?: strin
 export function formatDate(value: string, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(value));
 }
+
+export function isOptimizableImageSrc(src: string): boolean {
+  if (!src) return false;
+  if (src.startsWith("/") && !src.startsWith("//")) return true;
+  try {
+    const parsed = new URL(src);
+    if (parsed.protocol !== "https:") return false;
+    return (
+      parsed.hostname.endsWith(".supabase.co") && parsed.pathname.startsWith("/storage/v1/object/public/")
+    );
+  } catch {
+    return false;
+  }
+}

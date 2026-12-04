@@ -79,6 +79,7 @@ export default async function CategoryPage({
         initialSubcategory={query.subcategory || ""}
         initialQuery={query.q || ""}
         initialSort={initialSort}
+        navigateOnCategorySelect
       />
     </div>
   );

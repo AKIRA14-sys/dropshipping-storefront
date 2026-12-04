@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
-import { getCatalog, getNewArrivals } from "@/lib/products";
+import { getCatalogState, getNewArrivals } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
 
@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description: "Explore new products published by the store.",
 };
 export default async function NewArrivalsPage() {
-  const [catalog, products] = await Promise.all([getCatalog(), getNewArrivals(48)]);
+  const [catalogState, products] = await Promise.all([getCatalogState(), getNewArrivals(48)]);
   return (
     <section className="section-wrap page-section collection-page">
       <div className="page-intro">
@@ -20,8 +20,8 @@ export default async function NewArrivalsPage() {
           <p>Only products explicitly marked as new by the store are shown here.</p>
         </div>
       </div>
-      {catalog.state !== "ready" ? (
-        <CatalogEmptyState state={catalog.state} />
+      {catalogState !== "ready" ? (
+        <CatalogEmptyState state={catalogState} />
       ) : products.length ? (
         <ProductGrid products={products} />
       ) : (

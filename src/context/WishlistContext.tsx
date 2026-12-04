@@ -11,10 +11,12 @@ import {
   type ReactNode,
 } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { CART_UUID_PATTERN } from "@/lib/cart-utils";
 import { verifyProducts } from "@/lib/catalog-browser";
 import type { Product } from "@/types/product";
 
 type WishlistVerification = "checking" | "verified" | "unavailable" | "not-configured";
+
 interface WishlistContextValue {
   items: Product[];
   count: number;
@@ -30,7 +32,6 @@ interface WishlistContextValue {
 const WishlistContext = createContext<WishlistContextValue | null>(null);
 const GUEST_KEY = "storefront.wishlist.guest.v1";
 const USER_KEY_PREFIX = "storefront.wishlist.user.v1.";
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function userKey(userId: string) {
   return `${USER_KEY_PREFIX}${userId}`;
@@ -40,7 +41,9 @@ function readIds(key: string): string[] {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(key) || "[]");
     if (!Array.isArray(value)) throw new Error("Invalid saved wishlist");
-    return [...new Set(value.filter((id): id is string => typeof id === "string" && uuidPattern.test(id)))];
+    return [
+      ...new Set(value.filter((id): id is string => typeof id === "string" && CART_UUID_PATTERN.test(id))),
+    ];
   } catch {
     window.localStorage.removeItem(key);
     return [];
@@ -49,6 +52,7 @@ function readIds(key: string): string[] {
 
 export function WishlistProvider({ children }: { children: ReactNode }) {
   const { client, user, loading: authLoading, configured } = useAuth();
+  const userId = user?.id ?? null;
   const [items, setItems] = useState<Product[]>([]);
   const [ready, setReady] = useState(false);
   const [hydratedFor, setHydratedFor] = useState<string | null | undefined>(undefined);
@@ -56,11 +60,14 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   const [syncError, setSyncError] = useState(false);
   const [removedCount, setRemovedCount] = useState(0);
   const syncAllowedFor = useRef<string | null>(null);
+  const syncRevisionRef = useRef(0);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     if (authLoading) return;
     let cancelled = false;
     syncAllowedFor.current = null;
+    syncRevisionRef.current += 1;
     setReady(false);
     setItems([]);
     setVerification("checking");
@@ -71,20 +78,20 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       if (!configured || !client) {
         if (!cancelled) {
           setVerification("not-configured");
-          setHydratedFor(user?.id ?? null);
+          setHydratedFor(userId);
           setReady(true);
         }
         return;
       }
       try {
-        const localIds = user ? readIds(userKey(user.id)) : readIds(GUEST_KEY);
-        const guestIds = user ? readIds(GUEST_KEY) : [];
+        const localIds = userId ? readIds(userKey(userId)) : readIds(GUEST_KEY);
+        const guestIds = userId ? readIds(GUEST_KEY) : [];
         let remoteIds: string[] = [];
-        if (user) {
+        if (userId) {
           const { data, error } = await client
             .from("wishlist_items")
             .select("product_id")
-            .eq("user_id", user.id);
+            .eq("user_id", userId);
           if (error) throw error;
           remoteIds = (data ?? []).map((row) => row.product_id as string);
         }
@@ -92,18 +99,29 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
         const products = await verifyProducts(allIds);
         if (cancelled) return;
         const validIds = new Set(products.map((product) => product.id));
+        if (userId) {
+          try {
+            window.localStorage.setItem(
+              userKey(userId),
+              JSON.stringify(products.map((product) => product.id)),
+            );
+            window.localStorage.removeItem(GUEST_KEY);
+          } catch {
+            setSyncError(true);
+          }
+          syncAllowedFor.current = userId;
+        }
         setItems(products);
         setRemovedCount(allIds.filter((id) => !validIds.has(id)).length);
         setVerification("verified");
-        setHydratedFor(user?.id ?? null);
+        setHydratedFor(userId);
         setReady(true);
-        if (user) syncAllowedFor.current = user.id;
       } catch {
         if (!cancelled) {
           setItems([]);
           setVerification("unavailable");
-          setSyncError(Boolean(user));
-          setHydratedFor(user?.id ?? null);
+          setSyncError(Boolean(userId));
+          setHydratedFor(userId);
           setReady(true);
         }
       }
@@ -112,52 +130,67 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, client, configured, user?.id]);
+  }, [authLoading, client, configured, userId]);
 
   useEffect(() => {
-    const ownerId = user?.id ?? null;
-    if (!ready || verification !== "verified" || hydratedFor !== ownerId || typeof window === "undefined")
+    if (!ready || verification !== "verified" || hydratedFor !== userId || typeof window === "undefined") {
       return;
+    }
     const ids = items.map((item) => item.id);
-    window.localStorage.setItem(user ? userKey(user.id) : GUEST_KEY, JSON.stringify(ids));
-    if (!user || !client || syncAllowedFor.current !== user.id) return;
+    try {
+      window.localStorage.setItem(userId ? userKey(userId) : GUEST_KEY, JSON.stringify(ids));
+      if (userId) window.localStorage.removeItem(GUEST_KEY);
+    } catch {
+      setSyncError(true);
+    }
+    if (!userId || !client || syncAllowedFor.current !== userId) return;
 
+    const revision = ++syncRevisionRef.current;
     let cancelled = false;
-    async function syncWishlist() {
-      const records = ids.map((productId) => ({ user_id: user!.id, product_id: productId }));
+
+    const runSync = async () => {
+      if (cancelled || revision !== syncRevisionRef.current) return;
+      const records = ids.map((productId) => ({ user_id: userId, product_id: productId }));
       if (records.length) {
-        const { error } = await client!
+        const { error } = await client
           .from("wishlist_items")
           .upsert(records, { onConflict: "user_id,product_id" });
         if (error) throw error;
       }
-      const { data: current, error: readError } = await client!
+      if (revision !== syncRevisionRef.current) return;
+      const { data: current, error: readError } = await client
         .from("wishlist_items")
         .select("id,product_id")
-        .eq("user_id", user!.id);
+        .eq("user_id", userId);
       if (readError) throw readError;
       const active = new Set(ids);
       const removeIds = (current ?? []).filter((row) => !active.has(row.product_id)).map((row) => row.id);
-      if (removeIds.length) {
-        const { error } = await client!
+      if (removeIds.length && revision === syncRevisionRef.current) {
+        const { error } = await client
           .from("wishlist_items")
           .delete()
-          .eq("user_id", user!.id)
+          .eq("user_id", userId)
           .in("id", removeIds);
         if (error) throw error;
       }
-      if (!cancelled) {
+      if (!cancelled && revision === syncRevisionRef.current) {
         setSyncError(false);
-        window.localStorage.removeItem(GUEST_KEY);
       }
-    }
-    void syncWishlist().catch(() => {
-      if (!cancelled) setSyncError(true);
-    });
+    };
+
+    syncQueueRef.current = syncQueueRef.current
+      .catch(() => undefined)
+      .then(runSync)
+      .catch(() => {
+        if (!cancelled && revision === syncRevisionRef.current) {
+          setSyncError(true);
+        }
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [items, ready, verification, hydratedFor, user?.id, client]);
+  }, [items, ready, verification, hydratedFor, userId, client]);
 
   const toggle = useCallback(
     (product: Product) => {

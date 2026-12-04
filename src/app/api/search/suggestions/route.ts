@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isCategorySlug } from "@/data/categories";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -13,8 +14,9 @@ export async function GET(request: Request) {
   const [productResult, categoryResult] = await Promise.all([
     supabase
       .from("products")
-      .select("slug,name,brand,categories(name)")
+      .select("slug,name,brand,categories!inner(slug,name,active)")
       .eq("active", true)
+      .eq("categories.active", true)
       .textSearch("search_document", query, { type: "websearch", config: "simple" })
       .limit(6),
     supabase
@@ -29,9 +31,10 @@ export async function GET(request: Request) {
   const suggestions: { label: string; subline: string; href: string; kind: string }[] = [];
   for (const row of productResult.data || []) {
     const category = Array.isArray(row.categories) ? row.categories[0] : row.categories;
+    if (!category || category.active !== true || !isCategorySlug(category.slug)) continue;
     suggestions.push({
       label: row.name,
-      subline: [row.brand, category?.name].filter(Boolean).join(" · ") || "Product",
+      subline: [row.brand, category.name].filter(Boolean).join(" · ") || "Product",
       href: `/products/${row.slug}`,
       kind: "product",
     });
@@ -39,6 +42,7 @@ export async function GET(request: Request) {
 
   const needle = query.toLocaleLowerCase();
   for (const category of categoryResult.data || []) {
+    if (!isCategorySlug(category.slug)) continue;
     const categoryMatch = `${category.name} ${category.description || ""}`
       .toLocaleLowerCase()
       .includes(needle);

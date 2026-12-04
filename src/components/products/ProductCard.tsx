@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight, ImageOff } from "lucide-react";
+import { productCompareAtPrice, productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
 import type { Product } from "@/types/product";
 import { formatPrice } from "@/lib/utils";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
@@ -13,14 +14,11 @@ export function ProductCard({
   product: Product;
   showPurchaseAction?: boolean;
 }) {
-  const comparePrice = product.variants.length === 0 ? product.compare_at_price_ngn : null;
-  const onSale = comparePrice !== null && comparePrice > product.price_ngn;
-  const discount = onSale ? Math.round((1 - product.price_ngn / comparePrice) * 100) : 0;
-  const available = product.variants.length
-    ? product.variants.some((variant) => variant.stock_quantity > 0)
-    : product.stock_quantity > 0;
-  const variantPrices = product.variants.map((variant) => variant.price_ngn ?? product.price_ngn);
-  const displayPrice = product.variants.length ? Math.min(...variantPrices) : product.price_ngn;
+  const displayPrice = productDisplayPrice(product);
+  const comparePrice = productCompareAtPrice(product);
+  const onSale = comparePrice !== null;
+  const discount = onSale ? Math.round((1 - displayPrice / comparePrice) * 100) : 0;
+  const available = productHasStock(product);
   const secondaryImage = product.images[1];
   const primaryImageUrl = product.card_image_url || product.image_url;
   return (
@@ -54,7 +52,7 @@ export function ProductCard({
               className="product-image product-image-secondary"
             />
           )}
-          {onSale && <span className="sale-badge">{discount}% off</span>}
+          {onSale && discount > 0 && <span className="sale-badge">{discount}% off</span>}
           {!available && <span className="stock-badge">Out of stock</span>}
           <span className="image-arrow">
             <ArrowUpRight size={17} />

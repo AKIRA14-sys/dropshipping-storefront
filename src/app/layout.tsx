@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import "@fontsource-variable/dm-sans";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
@@ -34,7 +35,7 @@ export const metadata: Metadata = {
   robots: { index: indexingEnabled, follow: indexingEnabled },
 };
 
-export const viewport: Viewport = { themeColor: "#f4f6f2", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#080b12", width: "device-width", initialScale: 1 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const categories = await getCategories();

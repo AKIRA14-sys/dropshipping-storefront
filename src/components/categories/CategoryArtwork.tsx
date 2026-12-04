@@ -15,6 +15,7 @@ import {
   Sofa,
   Sparkles,
 } from "lucide-react";
+import { isOptimizableImageSrc } from "@/lib/utils";
 import type { Category } from "@/types/category";
 
 const icons = {
@@ -57,7 +58,7 @@ export function CategoryArtwork({
           fill
           sizes={sizes}
           className="category-art-image"
-          unoptimized={category.image_url.startsWith("http")}
+          unoptimized={!isOptimizableImageSrc(category.image_url)}
         />
       ) : (
         <span className="category-art-icon">

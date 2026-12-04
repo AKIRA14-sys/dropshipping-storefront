@@ -1,12 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, type TouchEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
 import { ChevronLeft, ChevronRight, ImageOff, Maximize2, X } from "lucide-react";
+import { isOptimizableImageSrc } from "@/lib/utils";
 import type { Product } from "@/types/product";
 
 export function ProductGallery({ product }: { product: Product }) {
-  const galleryFallbackUrl = product.image_url && product.image_url !== product.card_image_url ? product.image_url : null;
+  const galleryFallbackUrl =
+    product.image_url && product.image_url !== product.card_image_url ? product.image_url : null;
   const images = product.images.length
     ? product.images
     : galleryFallbackUrl
@@ -19,14 +21,22 @@ export function ProductGallery({ product }: { product: Product }) {
   const previouslyOpen = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const image = images[Math.min(activeIndex, Math.max(images.length - 1, 0))];
-  const showImage = (index: number) => setActiveIndex((index + images.length) % images.length);
+  const imageCount = images.length;
+
+  const showImage = useCallback(
+    (index: number) => {
+      if (imageCount === 0) return;
+      setActiveIndex((index + imageCount) % imageCount);
+    },
+    [imageCount],
+  );
 
   function onTouchStart(event: TouchEvent<HTMLDivElement>) {
     const touch = event.changedTouches[0];
     touchStart.current = { x: touch.clientX, y: touch.clientY };
   }
   function onTouchEnd(event: TouchEvent<HTMLDivElement>) {
-    if (!touchStart.current || images.length < 2) return;
+    if (!touchStart.current || imageCount < 2) return;
     const start = touchStart.current;
     const touch = event.changedTouches[0];
     const dx = touch.clientX - start.x;
@@ -47,8 +57,8 @@ export function ProductGallery({ product }: { product: Product }) {
         event.preventDefault();
         setZoomOpen(false);
       }
-      if (event.key === "ArrowRight" && images.length > 1) showImage(activeIndex + 1);
-      if (event.key === "ArrowLeft" && images.length > 1) showImage(activeIndex - 1);
+      if (event.key === "ArrowRight" && imageCount > 1) showImage(activeIndex + 1);
+      if (event.key === "ArrowLeft" && imageCount > 1) showImage(activeIndex - 1);
       if (event.key === "Tab" && dialogRef.current) {
         const buttons = [...dialogRef.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
         if (!buttons.length) return;
@@ -72,14 +82,22 @@ export function ProductGallery({ product }: { product: Product }) {
     window.addEventListener("keydown", onKeyDown);
     dialogRef.current?.focus();
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zoomOpen, images.length, activeIndex]);
+  }, [zoomOpen, imageCount, activeIndex, showImage]);
 
-  if (!image) return (
-    <div className="detail-gallery-empty" role="img" aria-label={`No product image available for ${product.name}`}>
-      <ImageOff size={34} aria-hidden="true" />
-      <span>Product image coming soon</span>
-    </div>
-  );
+  if (!image) {
+    return (
+      <div
+        className="detail-gallery-empty"
+        role="img"
+        aria-label={`No product image available for ${product.name}`}
+      >
+        <ImageOff size={34} aria-hidden="true" />
+        <span>Product image coming soon</span>
+      </div>
+    );
+  }
+
+  const optimizable = isOptimizableImageSrc(image.image_url);
   return (
     <div className="product-gallery">
       <div className="detail-image" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
@@ -90,6 +108,7 @@ export function ProductGallery({ product }: { product: Product }) {
           priority
           sizes="(max-width: 760px) 100vw, 55vw"
           className="detail-product-img"
+          unoptimized={!optimizable}
         />
         <button
           ref={zoomButtonRef}
@@ -100,13 +119,13 @@ export function ProductGallery({ product }: { product: Product }) {
         >
           <Maximize2 size={17} />
         </button>
-        {images.length > 1 && (
+        {imageCount > 1 && (
           <div className="gallery-arrows">
             <button type="button" aria-label="Previous image" onClick={() => showImage(activeIndex - 1)}>
               <ChevronLeft size={19} />
             </button>
             <span>
-              {activeIndex + 1} / {images.length}
+              {activeIndex + 1} / {imageCount}
             </span>
             <button type="button" aria-label="Next image" onClick={() => showImage(activeIndex + 1)}>
               <ChevronRight size={19} />
@@ -114,7 +133,7 @@ export function ProductGallery({ product }: { product: Product }) {
           </div>
         )}
       </div>
-      {images.length > 1 && (
+      {imageCount > 1 && (
         <div className="gallery-thumbnails" aria-label="Product images">
           {images.map((item, index) => (
             <button
@@ -125,7 +144,13 @@ export function ProductGallery({ product }: { product: Product }) {
               aria-pressed={index === activeIndex}
               onClick={() => setActiveIndex(index)}
             >
-              <Image src={item.image_url} alt="" fill sizes="80px" />
+              <Image
+                src={item.image_url}
+                alt=""
+                fill
+                sizes="80px"
+                unoptimized={!isOptimizableImageSrc(item.image_url)}
+              />
             </button>
           ))}
         </div>
@@ -147,7 +172,7 @@ export function ProductGallery({ product }: { product: Product }) {
           >
             <X size={22} />
           </button>
-          {images.length > 1 && (
+          {imageCount > 1 && (
             <button
               className="lightbox-prev"
               type="button"
@@ -163,8 +188,9 @@ export function ProductGallery({ product }: { product: Product }) {
             fill
             sizes="100vw"
             className="lightbox-image"
+            unoptimized={!optimizable}
           />
-          {images.length > 1 && (
+          {imageCount > 1 && (
             <button
               className="lightbox-next"
               type="button"

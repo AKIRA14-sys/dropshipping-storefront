@@ -1,19 +1,26 @@
 import type { Metadata } from "next";
 import { ShopBrowser } from "@/components/products/ProductFilters";
 import { getCategories } from "@/lib/categories";
-import { getBestSellers, getCatalog } from "@/lib/products";
+import { getBestSellers, getCatalog, searchCatalogProducts } from "@/lib/products";
+
 export const metadata: Metadata = { title: "Search products", robots: { index: false, follow: true } };
 type SearchParams = Promise<{ q?: string; category?: string; sort?: string }>;
+
 export default async function SearchPage({ searchParams }: { searchParams: SearchParams }) {
-  const [params, catalog, categories, bestsellerRows] = await Promise.all([
-    searchParams,
+  const params = await searchParams;
+  const query = params.q?.trim() || "";
+  const [catalog, ftsMatches, categories, bestsellerRows] = await Promise.all([
     getCatalog(),
+    query ? searchCatalogProducts(query, 200) : Promise.resolve(null),
     getCategories(),
     getBestSellers(50),
   ]);
-  const query = params.q?.trim() || "";
   const sales = new Map(bestsellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));
-  const products = catalog.products.map((product) => ({
+  const combinedMap = new Map(catalog.products.map((product) => [product.id, product]));
+  for (const match of ftsMatches ?? []) {
+    if (!combinedMap.has(match.id)) combinedMap.set(match.id, match);
+  }
+  const products = [...combinedMap.values()].map((product) => ({
     ...product,
     paid_units_sold: sales.get(product.id) ?? 0,
   }));

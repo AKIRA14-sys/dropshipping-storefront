@@ -31,7 +31,11 @@ const destinations = [
     label: "Me",
     icon: UserRound,
     matches: (path: string) =>
-      path.startsWith("/account") || path.startsWith("/login") || path.startsWith("/signup"),
+      path.startsWith("/account") ||
+      path.startsWith("/login") ||
+      path.startsWith("/signup") ||
+      path.startsWith("/forgot-password") ||
+      path.startsWith("/reset-password"),
   },
 ];
 

@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { CartLine } from "@/types/cart";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, isOptimizableImageSrc } from "@/lib/utils";
 import { linePrice } from "@/lib/cart-utils";
 
 export function CartItem({
@@ -18,7 +18,15 @@ export function CartItem({
   return (
     <article className="cart-row">
       <Link href={`/products/${product.slug}`} className="cart-thumb">
-        {product.image_url && <Image src={product.image_url} alt={product.name} fill sizes="100px" />}
+        {product.image_url && (
+          <Image
+            src={product.image_url}
+            alt={product.name}
+            fill
+            sizes="100px"
+            unoptimized={!isOptimizableImageSrc(product.image_url)}
+          />
+        )}
       </Link>
       <div>
         <span className="cart-product-meta">{product.category_name}</span>

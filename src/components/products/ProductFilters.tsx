@@ -1,9 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Search, SlidersHorizontal, X } from "lucide-react";
+import { isProductOnSale, productActualPrices, productHasStock } from "@/lib/catalog-helpers";
+import { extractFilterableAttributeEntries } from "@/lib/product-attributes";
 import { useProducts } from "@/hooks/useProducts";
-import type { Category } from "@/types/category";
+import type { Category, Subcategory } from "@/types/category";
 import type { Product } from "@/types/product";
 import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
@@ -14,16 +17,7 @@ function uniqueValues(products: Product[], getter: (product: Product) => string 
     a.localeCompare(b),
   );
 }
-function priceValues(product: Product) {
-  return product.variants.length
-    ? product.variants.map((variant) => variant.price_ngn ?? product.price_ngn)
-    : [product.price_ngn];
-}
-function hasStock(product: Product) {
-  return product.variants.length
-    ? product.variants.some((variant) => variant.stock_quantity > 0)
-    : product.stock_quantity > 0;
-}
+
 const SORTS = ["featured", "newest", "popular", "price-low", "price-high", "name"];
 
 export function ShopBrowser({
@@ -34,6 +28,7 @@ export function ShopBrowser({
   initialSubcategory = "",
   initialQuery = "",
   initialSort = "featured",
+  navigateOnCategorySelect = false,
 }: {
   products: Product[];
   categories: Category[];
@@ -42,7 +37,9 @@ export function ShopBrowser({
   initialSubcategory?: string;
   initialQuery?: string;
   initialSort?: string;
+  navigateOnCategorySelect?: boolean;
 }) {
+  const router = useRouter();
   const currencies = useMemo(
     () => uniqueValues(products, (product) => product.currency_code.toUpperCase()),
     [products],
@@ -53,18 +50,19 @@ export function ShopBrowser({
       ? []
       : products
           .filter((product) => product.currency_code.toUpperCase() === defaultCurrency)
-          .flatMap(priceValues);
+          .flatMap(productActualPrices);
   const initialMin = initialPrices.length ? Math.floor(Math.min(...initialPrices)) : 0;
   const initialMax = initialPrices.length ? Math.ceil(Math.max(...initialPrices)) : 0;
-  const [query, setQuery] = useState(initialQuery);
-  const [category, setCategory] = useState(initialCategory);
-  const [subcategory, setSubcategory] = useState(initialSubcategory);
-  const [currencyCode, setCurrencyCode] = useState(defaultCurrency);
   const validInitialSort =
     SORTS.includes(initialSort) &&
     !((initialSort === "price-low" || initialSort === "price-high") && defaultCurrency === "all")
       ? initialSort
       : "featured";
+
+  const [query, setQuery] = useState(initialQuery);
+  const [category, setCategory] = useState(initialCategory);
+  const [subcategory, setSubcategory] = useState(initialSubcategory);
+  const [currencyCode, setCurrencyCode] = useState(defaultCurrency);
   const [sortBy, setSortBy] = useState(validInitialSort);
   const [saleOnly, setSaleOnly] = useState(false);
   const [availability, setAvailability] = useState<"all" | "in-stock" | "out-of-stock">("all");
@@ -73,40 +71,78 @@ export function ShopBrowser({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [minPrice, setMinPrice] = useState(initialMin);
   const [maxPrice, setMaxPrice] = useState(initialMax);
+
+  useEffect(() => {
+    setQuery(initialQuery);
+  }, [initialQuery]);
+
+  useEffect(() => {
+    setCategory(initialCategory);
+  }, [initialCategory]);
+
+  useEffect(() => {
+    setSubcategory(initialSubcategory);
+  }, [initialSubcategory]);
+
+  useEffect(() => {
+    setSortBy(validInitialSort);
+  }, [validInitialSort]);
+
+  useEffect(() => {
+    setCurrencyCode(defaultCurrency);
+    setMinPrice(initialMin);
+    setMaxPrice(initialMax);
+  }, [defaultCurrency, initialMin, initialMax]);
+
   const brands = useMemo(() => uniqueValues(products, (product) => product.brand), [products]);
-  const subcategories = useMemo(
-    () =>
-      categories.flatMap((item) => (item.slug === category || category === "all" ? item.subcategories : [])),
-    [categories, category],
-  );
+
+  const subcategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Subcategory[] = [];
+    for (const dept of categories) {
+      if (category !== "all" && dept.slug !== category) continue;
+      for (const item of dept.subcategories) {
+        if (seen.has(item.slug)) continue;
+        seen.add(item.slug);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [categories, category]);
+
+  useEffect(() => {
+    if (subcategory && !subcategories.some((item) => item.slug === subcategory)) {
+      setSubcategory("");
+    }
+  }, [subcategories, subcategory]);
+
   const attributeFacets = useMemo(() => {
     const values = new Map<string, Set<string>>();
     for (const product of products) {
-      const entries: [string, unknown][] = [
-        ...Object.entries(product.attributes),
-        ...product.variants.flatMap((variant) => Object.entries(variant.options)),
-      ];
-      for (const [key, raw] of entries) {
-        const list = Array.isArray(raw) ? raw : [raw];
+      for (const [key, list] of extractFilterableAttributeEntries(product.attributes)) {
         const current = values.get(key) ?? new Set<string>();
-        for (const value of list)
-          if (value !== null && value !== undefined && String(value).trim()) current.add(String(value));
+        for (const item of list) current.add(item);
         values.set(key, current);
+      }
+      for (const variant of product.variants) {
+        for (const [key, raw] of Object.entries(variant.options)) {
+          if (!raw || !raw.trim()) continue;
+          const current = values.get(key) ?? new Set<string>();
+          current.add(raw.trim());
+          values.set(key, current);
+        }
       }
     }
     return [...values.entries()]
       .map(([key, valueSet]) => ({ key, values: [...valueSet].sort((a, b) => a.localeCompare(b)) }))
       .filter((facet) => facet.values.length > 1);
   }, [products]);
-  const hasSaleProducts = products.some(
-    (product) =>
-      product.variants.length === 0 &&
-      product.compare_at_price_ngn !== null &&
-      product.compare_at_price_ngn > product.price_ngn,
-  );
-  const hasOutOfStock = products.some((product) => !hasStock(product));
-  const hasInStock = products.some(hasStock);
+
+  const hasSaleProducts = products.some(isProductOnSale);
+  const hasOutOfStock = products.some((product) => !productHasStock(product));
+  const hasInStock = products.some(productHasStock);
   const hasPopularity = products.some((product) => (product.paid_units_sold ?? 0) > 0);
+
   const filtered = useProducts(products, {
     query,
     category,
@@ -120,15 +156,29 @@ export function ShopBrowser({
     attributes,
     sortBy,
   });
+
   const selectedCurrencyPrices =
     currencyCode === "all"
       ? []
       : products
           .filter((product) => product.currency_code.toUpperCase() === currencyCode)
-          .flatMap(priceValues);
+          .flatMap(productActualPrices);
   const selectedCurrencyMaximum = selectedCurrencyPrices.length
     ? Math.ceil(Math.max(...selectedCurrencyPrices))
     : 0;
+
+  function selectDepartment(nextSlug: string) {
+    if (navigateOnCategorySelect) {
+      if (nextSlug === "all") {
+        router.push("/shop");
+      } else {
+        router.push(`/categories/${encodeURIComponent(nextSlug)}`);
+      }
+      return;
+    }
+    setCategory(nextSlug);
+    setSubcategory("");
+  }
 
   function changeCurrency(next: string) {
     setCurrencyCode(next);
@@ -140,14 +190,15 @@ export function ShopBrowser({
     }
     const prices = products
       .filter((product) => product.currency_code.toUpperCase() === next)
-      .flatMap(priceValues);
+      .flatMap(productActualPrices);
     const nextMin = prices.length ? Math.floor(Math.min(...prices)) : 0;
     const nextMax = prices.length ? Math.ceil(Math.max(...prices)) : 0;
     setMinPrice(nextMin);
     setMaxPrice(nextMax);
   }
+
   function clearFilters() {
-    setCategory("all");
+    setCategory(navigateOnCategorySelect ? initialCategory : "all");
     setSubcategory("");
     setQuery("");
     setSaleOnly(false);
@@ -159,20 +210,22 @@ export function ShopBrowser({
     setMaxPrice(initialMax);
     setSortBy(validInitialSort);
   }
+
   const filterCount =
-    Number(category !== "all") +
+    Number(category !== (navigateOnCategorySelect ? initialCategory : "all")) +
     Number(Boolean(subcategory)) +
     Number(Boolean(query)) +
     Number(saleOnly) +
     Number(availability !== "all") +
     Number(Boolean(brand)) +
-    Object.keys(attributes).length +
+    Object.values(attributes).filter(Boolean).length +
     Number(currencyCode !== defaultCurrency) +
     Number(
       currencyCode !== "all" &&
         (minPrice !== (currencyCode === defaultCurrency ? initialMin : 0) ||
           maxPrice !== (currencyCode === defaultCurrency ? initialMax : 0)),
     );
+
   return (
     <div className="shop-layout">
       <button
@@ -229,10 +282,7 @@ export function ShopBrowser({
           <button
             type="button"
             className={`filter-option ${category === "all" ? "selected" : ""}`}
-            onClick={() => {
-              setCategory("all");
-              setSubcategory("");
-            }}
+            onClick={() => selectDepartment("all")}
           >
             All departments <span>{catalogState === "ready" ? products.length : "—"}</span>
           </button>
@@ -241,10 +291,7 @@ export function ShopBrowser({
               type="button"
               key={item.slug}
               className={`filter-option ${category === item.slug ? "selected" : ""}`}
-              onClick={() => {
-                setCategory(item.slug);
-                setSubcategory("");
-              }}
+              onClick={() => selectDepartment(item.slug)}
             >
               {item.name}
               <span>
@@ -261,7 +308,7 @@ export function ShopBrowser({
             <select value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
               <option value="">All subcategories</option>
               {subcategories.map((item) => (
-                <option key={`${item.slug}-${item.name}`} value={item.slug}>
+                <option key={item.slug} value={item.slug}>
                   {item.name}
                 </option>
               ))}

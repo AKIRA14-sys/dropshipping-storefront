@@ -5,7 +5,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus, ShoppingBag } from "lucide-react";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
-import { useCart } from "@/context/CartContext";
 import type { Product, ProductVariant } from "@/types/product";
 import { formatPrice } from "@/lib/utils";
 
@@ -13,7 +12,6 @@ export function ProductPurchasePanel({ product }: { product: Product }) {
   const [options, setOptions] = useState<Record<string, string>>({});
   const [simpleVariant, setSimpleVariant] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const { verification } = useCart();
   const optionKeys = useMemo(
     () => [...new Set(product.variants.flatMap((variant) => Object.keys(variant.options)))],
     [product.variants],

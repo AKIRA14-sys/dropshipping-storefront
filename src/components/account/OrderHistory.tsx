@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowRight, Package } from "lucide-react";
+import { storeCurrency } from "@/config/store";
 import { useAuth } from "@/context/AuthContext";
 import { formatDate, formatPrice } from "@/lib/utils";
 
@@ -12,47 +13,74 @@ interface OrderSummary {
   status: string;
   payment_status: string;
   total_amount_ngn: number;
+  currency_code?: string;
   created_at: string;
 }
+
 function humanize(value: string) {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 export function OrderHistory() {
   const { client, user } = useAuth();
+  const userId = user?.id ?? null;
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
   useEffect(() => {
-    if (!client || !user) {
+    if (!client || !userId) {
       setLoading(false);
       return;
     }
     let cancelled = false;
-    void client
-      .from("orders")
-      .select("id,tracking_code,status,payment_status,total_amount_ngn,created_at")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .then(({ data, error: queryError }) => {
+    async function fetchOrders() {
+      const primary = await client!
+        .from("orders")
+        .select("id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at")
+        .eq("user_id", userId!)
+        .order("created_at", { ascending: false });
+
+      if (primary.error?.code === "42703") {
+        const fallback = await client!
+          .from("orders")
+          .select("id,tracking_code,status,payment_status,total_amount_ngn,created_at")
+          .eq("user_id", userId!)
+          .order("created_at", { ascending: false });
         if (cancelled) return;
-        if (queryError)
+        if (fallback.error) {
           setError("Order history is unavailable. Confirm the latest account database migration is applied.");
-        else setOrders((data ?? []) as OrderSummary[]);
+        } else {
+          setOrders((fallback.data ?? []) as OrderSummary[]);
+        }
         setLoading(false);
-      });
+        return;
+      }
+
+      if (cancelled) return;
+      if (primary.error) {
+        setError("Order history is unavailable. Confirm the latest account database migration is applied.");
+      } else {
+        setOrders((primary.data ?? []) as OrderSummary[]);
+      }
+      setLoading(false);
+    }
+
+    void fetchOrders();
     return () => {
       cancelled = true;
     };
-  }, [client, user?.id]);
+  }, [client, userId]);
+
   if (loading) return <p role="status">Loading your orders…</p>;
-  if (error)
+  if (error) {
     return (
       <p className="form-error" role="alert">
         {error}
       </p>
     );
-  if (!orders.length)
+  }
+  if (!orders.length) {
     return (
       <div className="account-empty">
         <Package size={25} />
@@ -63,30 +91,34 @@ export function OrderHistory() {
         </Link>
       </div>
     );
+  }
   return (
     <div className="order-history-list">
-      {orders.map((order) => (
-        <article className="order-history-card" key={order.id}>
-          <div className="order-history-main">
-            <span className="order-date">{formatDate(order.created_at)}</span>
-            <strong>{order.tracking_code || `Order ${order.id.slice(0, 8)}`}</strong>
-            <div className="order-status-row">
-              <span className={`order-status status-${order.status}`}>{humanize(order.status)}</span>
-              <span className="payment-status">Payment: {humanize(order.payment_status)}</span>
+      {orders.map((order) => {
+        const currency = (order.currency_code || storeCurrency || "NGN").toUpperCase();
+        return (
+          <article className="order-history-card" key={order.id}>
+            <div className="order-history-main">
+              <span className="order-date">{formatDate(order.created_at)}</span>
+              <strong>{order.tracking_code || `Order ${order.id.slice(0, 8)}`}</strong>
+              <div className="order-status-row">
+                <span className={`order-status status-${order.status}`}>{humanize(order.status)}</span>
+                <span className="payment-status">Payment: {humanize(order.payment_status)}</span>
+              </div>
             </div>
-          </div>
-          <div className="order-history-end">
-            <strong>{formatPrice(Number(order.total_amount_ngn), "NGN")}</strong>
-            <Link
-              href={`/account/orders/${order.id}`}
-              aria-label={`View order ${order.tracking_code || order.id}`}
-              className="text-link"
-            >
-              View details <ArrowRight size={15} />
-            </Link>
-          </div>
-        </article>
-      ))}
+            <div className="order-history-end">
+              <strong>{formatPrice(Number(order.total_amount_ngn), currency)}</strong>
+              <Link
+                href={`/account/orders/${order.id}`}
+                aria-label={`View order ${order.tracking_code || order.id}`}
+                className="text-link"
+              >
+                View details <ArrowRight size={15} />
+              </Link>
+            </div>
+          </article>
+        );
+      })}
     </div>
   );
 }
