@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { isOptimizableImageSrc } from "@/lib/utils";
 
 export interface StorePromotion {
   id: string;
@@ -25,7 +26,13 @@ export function Promotions({ promotions }: { promotions: StorePromotion[] }) {
         <article className="promotion-card" key={promotion.id}>
           {promotion.image_url && (
             <div className="promotion-image">
-              <Image src={promotion.image_url} alt="" fill sizes="(max-width: 760px) 100vw, 36vw" />
+              <Image
+                src={promotion.image_url}
+                alt=""
+                fill
+                sizes="(max-width: 760px) 100vw, 36vw"
+                unoptimized={!isOptimizableImageSrc(promotion.image_url)}
+              />
             </div>
           )}
           <div className="promotion-copy">

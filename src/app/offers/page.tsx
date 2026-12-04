@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
-import { getCatalog, getPromotions } from "@/lib/products";
+import { getCatalogState, getOfferProducts, getPromotions } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { Promotions } from "@/components/home/Promotions";
 import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
@@ -11,13 +11,11 @@ export const metadata: Metadata = {
   description: "See current store-managed product offers and campaigns.",
 };
 export default async function OffersPage() {
-  const [catalog, promotions] = await Promise.all([getCatalog(), getPromotions()]);
-  const offers = catalog.products.filter(
-    (product) =>
-      product.variants.length === 0 &&
-      product.compare_at_price_ngn !== null &&
-      product.compare_at_price_ngn > product.price_ngn,
-  );
+  const [catalogState, offers, promotions] = await Promise.all([
+    getCatalogState(),
+    getOfferProducts(200),
+    getPromotions(),
+  ]);
   return (
     <section className="section-wrap page-section collection-page">
       <div className="page-intro">
@@ -28,8 +26,8 @@ export default async function OffersPage() {
         </div>
       </div>
       <Promotions promotions={promotions} />
-      {catalog.state !== "ready" ? (
-        <CatalogEmptyState state={catalog.state} />
+      {catalogState !== "ready" ? (
+        <CatalogEmptyState state={catalogState} />
       ) : offers.length ? (
         <ProductGrid products={offers} />
       ) : (

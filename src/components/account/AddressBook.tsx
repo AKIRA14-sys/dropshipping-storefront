@@ -24,6 +24,7 @@ const emptyAddress: AddressInput = {
 
 export function AddressBook() {
   const { client, user } = useAuth();
+  const userId = user?.id ?? null;
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [form, setForm] = useState<AddressInput>(emptyAddress);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -33,7 +34,7 @@ export function AddressBook() {
   const [message, setMessage] = useState("");
 
   const load = useCallback(async () => {
-    if (!client || !user) {
+    if (!client || !userId) {
       setLoading(false);
       return;
     }
@@ -43,7 +44,7 @@ export function AddressBook() {
       .select(
         "id,user_id,label,recipient_name,phone,address_line_1,address_line_2,city,state_region,postal_code,country_code,is_default",
       )
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("is_default", { ascending: false })
       .order("created_at", { ascending: false });
     if (queryError) {
@@ -54,7 +55,7 @@ export function AddressBook() {
       setAddresses((data ?? []) as Address[]);
     }
     setLoading(false);
-  }, [client, user?.id]);
+  }, [client, userId]);
 
   useEffect(() => {
     void load();

@@ -9,8 +9,10 @@ interface Profile {
   full_name: string;
   phone: string | null;
 }
+
 export function AccountOverview() {
   const { client, user } = useAuth();
+  const userId = user?.id ?? null;
   const [profile, setProfile] = useState<Profile>({
     full_name: String(user?.user_metadata?.full_name || ""),
     phone: "",
@@ -23,7 +25,7 @@ export function AccountOverview() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!client || !user) {
+    if (!client || !userId) {
       setLoading(false);
       return;
     }
@@ -31,35 +33,37 @@ export function AccountOverview() {
     void client
       .from("profiles")
       .select("full_name,phone")
-      .eq("id", user.id)
+      .eq("id", userId)
       .maybeSingle()
       .then(({ data, error: queryError }) => {
         if (cancelled) return;
-        if (queryError)
+        if (queryError) {
           setError("Your profile could not be loaded. Confirm the account migration is applied.");
-        else if (data) setProfile({ full_name: data.full_name ?? "", phone: data.phone ?? "" });
+        } else if (data) {
+          setProfile({ full_name: data.full_name ?? "", phone: data.phone ?? "" });
+        }
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [client, user?.id]);
+  }, [client, userId]);
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!client || !user) return;
+    if (!client || !userId) return;
     setBusy(true);
     setError("");
     setMessage("");
     const { data, error: updateError } = await client
       .from("profiles")
       .update({ full_name: profile.full_name.trim(), phone: profile.phone?.trim() || null })
-      .eq("id", user.id)
+      .eq("id", userId)
       .select("id")
       .maybeSingle();
-    if (updateError || !data)
+    if (updateError || !data) {
       setError("Your profile could not be saved. Confirm the account migration is applied and try again.");
-    else {
+    } else {
       await client.auth.updateUser({ data: { full_name: profile.full_name.trim() } });
       setMessage("Profile saved.");
     }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight, Mail } from "lucide-react";
 import { StoreLogo } from "@/components/layout/Logo";
-import { storeName, supportEmail } from "@/config/store";
+import { socialLinks, storeName, supportEmail } from "@/config/store";
 
 export function SiteFooter() {
   return (
@@ -15,6 +15,15 @@ export function SiteFooter() {
               <Mail size={14} />
               {supportEmail}
             </a>
+          )}
+          {socialLinks.length > 0 && (
+            <div className="footer-social-links" aria-label="Social media profiles">
+              {socialLinks.map((social) => (
+                <a key={social.label} href={social.href} target="_blank" rel="noopener noreferrer">
+                  {social.label} <ArrowUpRight size={13} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
           )}
         </div>
         <div className="app-footer-links" aria-label="Store information">

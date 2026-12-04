@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   title: "FAQs",
   description: "Answers about browsing, accounts, checkout and delivery information.",
 };
+
 const faqs = [
   [
     "Are products available to browse?",
@@ -16,7 +17,7 @@ const faqs = [
   ],
   [
     "Do I need an account to browse or save a bag?",
-    "No. You can browse the catalog, use your device's shopping bag and save a wishlist without signing in. Sign-in is required before checkout can be opened.",
+    "No. You can browse the catalog, use your device's shopping bag, save a wishlist and view the paused checkout summary without signing in. Signing in lets you sync saved items across devices and access private order history once checkout opens.",
   ],
   [
     "How do I create an account?",
@@ -35,6 +36,7 @@ const faqs = [
     "Saved bag and wishlist items are refreshed against the active catalog before current prices and stock are shown. If the catalog cannot be verified, saved prices are hidden rather than presented as current.",
   ],
 ];
+
 export default function FaqPage() {
   return (
     <article className="section-wrap content-page">

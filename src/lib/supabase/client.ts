@@ -85,6 +85,27 @@ export function getSupabaseClient(): SupabaseClient | null {
   });
 }
 
+export function hasConfiguredSiteUrl(): boolean {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" && host !== "localhost" && host !== "127.0.0.1") return false;
+    return ![".example", ".invalid", ".test"].some((suffix) => host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
+
 export function getSiteUrl(): string {
-  return process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || "https://store.example.invalid";
+  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, "");
+  if (raw) {
+    try {
+      return new URL(raw).toString().replace(/\/$/, "");
+    } catch {
+      // fall through to safe placeholder
+    }
+  }
+  return "https://store.example.invalid";
 }

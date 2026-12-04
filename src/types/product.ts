@@ -10,14 +10,7 @@ export interface ProductAttributeObject {
 }
 
 export type ProductAttributeValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | ProductMeasurement
-  | ProductAttributeObject
-  | null
-  | undefined;
+  string | number | boolean | string[] | ProductMeasurement | ProductAttributeObject | null | undefined;
 
 export type ProductAttributes = Record<string, ProductAttributeValue>;
 

@@ -1,5 +1,15 @@
 # Storefront checks
 
-The repository includes formatting, strict TypeScript, dependency-audit and production-build commands, but no automated browser or database test runner. The notes in `components/`, `e2e/` and `database/` are manual smoke-check guidance, not automated tests. GitHub Actions is not configured for this repository yet.
+Automated checks run via npm and GitHub Actions (`.github/workflows/ci.yml`):
 
-Before customer access, use a separate Supabase test project to verify the live-only catalog, all active departments/subcategories, search, phone navigation, account isolation and saved-item revalidation. Checkout/order submission is intentionally disabled, so a successful purchase cannot be tested until a future payment-integrated implementation is reviewed.
+```bash
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+- `tests/unit/` covers catalog mapping, department spotlight deduplication, variant-aware sale pricing, structured attribute extraction/search, cart storage parsing/merging, SEO guards and `useProducts` filtering.
+- `tests/components/` covers `ShopBrowser` cross-department subcategory deduplication and URL-prop synchronization, `HeaderSearch` keyboard combobox accessibility, `/api/auth/redirect` parameter preservation and API payload/status hardening.
+- `tests/e2e/README.md` and `tests/database/README.md` document staging smoke checks against a dedicated Supabase test project before opening customer access.

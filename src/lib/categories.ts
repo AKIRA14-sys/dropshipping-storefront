@@ -33,21 +33,25 @@ export const getCategories = cache(async (): Promise<Category[]> => {
         icon_key: presentation?.icon_key || "grid",
         display_order: row.display_order ?? 0,
         subcategories: Array.isArray(row.subcategories)
-          ? row.subcategories.map((item) => ({
-              id: item.id,
-              slug: item.slug,
-              name: item.name,
-              display_order: item.display_order ?? 0,
-            }))
+          ? [...row.subcategories]
+              .map((item) => ({
+                id: item.id,
+                slug: item.slug,
+                name: item.name,
+                display_order: item.display_order ?? 0,
+              }))
+              .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0))
           : [],
       };
     })
     .sort((a, b) => a.display_order - b.display_order);
 });
 
-export function getCategoryBySlug(slug: string): Category | undefined {
-  return isCategorySlug(slug) ? getStaticCategory(slug) : undefined;
-}
+export const getCategoryBySlug = cache(async (slug: string): Promise<Category | undefined> => {
+  if (!isCategorySlug(slug)) return undefined;
+  const categories = await getCategories();
+  return categories.find((category) => category.slug === slug);
+});
 
 export function isValidCategorySlug(value: string): value is CategorySlug {
   return isCategorySlug(value);

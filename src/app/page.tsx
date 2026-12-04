@@ -1,3 +1,4 @@
+import { uniqueDepartmentSpotlight } from "@/lib/catalog-helpers";
 import { getCategories } from "@/lib/categories";
 import {
   getBestSellers,
@@ -14,26 +15,6 @@ import { Promotions } from "@/components/home/Promotions";
 import { DepartmentSpotlight } from "@/components/home/DepartmentSpotlight";
 import { ScrollReveal } from "@/components/layout/ScrollReveal";
 
-function uniqueDepartmentSpotlight(
-  bestSellers: Awaited<ReturnType<typeof getBestSellers>>,
-  featured: Awaited<ReturnType<typeof getFeaturedProducts>>,
-) {
-  const source = bestSellers.length ? [...bestSellers, ...featured] : featured;
-  const seenProducts = new Set<string>();
-  const seenDepartments = new Set<string>();
-  const diverse = source.filter((product) => {
-    if (seenProducts.has(product.id)) return false;
-    seenProducts.add(product.id);
-    if (seenDepartments.has(product.category_slug)) return false;
-    seenDepartments.add(product.category_slug);
-    return true;
-  });
-  return [...diverse, ...source.filter((product) => !diverse.some((item) => item.id === product.id))].slice(
-    0,
-    8,
-  );
-}
-
 export default async function HomePage() {
   const [catalog, categories, promotions, featured, bestSellers, arrivals] = await Promise.all([
     getCatalog(),
@@ -43,7 +24,7 @@ export default async function HomePage() {
     getBestSellers(12),
     getNewArrivals(8),
   ]);
-  const spotlight = uniqueDepartmentSpotlight(bestSellers, featured);
+  const spotlight = uniqueDepartmentSpotlight(bestSellers, featured, 8);
   return (
     <div className="nextvo-home">
       <ScrollReveal>

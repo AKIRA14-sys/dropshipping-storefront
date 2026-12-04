@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import { Mail } from "lucide-react";
+import { ArrowUpRight, Mail } from "lucide-react";
 import { InfoPageCta } from "@/components/ui/InfoPageCta";
-import { supportEmail } from "@/config/store";
+import { socialLinks, supportEmail } from "@/config/store";
 
 export const metadata: Metadata = {
   title: "Contact",
   description: "Contact the store using its published support address.",
 };
+
 export default function ContactPage() {
   return (
     <article className="section-wrap content-page">
@@ -34,6 +35,24 @@ export default function ContactPage() {
           <strong>Customer support email has not been set up.</strong> Please do not submit personal details
           here. The store owner must configure a support address before opening the shop to customers.
         </div>
+      )}
+      {socialLinks.length > 0 && (
+        <section className="policy-section" aria-label="Official social channels">
+          <h2>Official social profiles</h2>
+          <div className="contact-social-links">
+            {socialLinks.map((social) => (
+              <a
+                key={social.label}
+                className="button button-outline"
+                href={social.href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {social.label} <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+            ))}
+          </div>
+        </section>
       )}
       <InfoPageCta />
     </article>

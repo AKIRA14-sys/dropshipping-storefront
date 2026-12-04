@@ -1,5 +1,5 @@
 import type { Product } from "@/types/product";
-import { getSiteUrl } from "@/lib/supabase/client";
+import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
 
 export function canonicalUrl(path: string): string {
   try {
@@ -9,8 +9,19 @@ export function canonicalUrl(path: string): string {
   }
 }
 
+function publicImageUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return hasConfiguredSiteUrl() ? canonicalUrl(value) : null;
+  }
+}
+
 export function productJsonLd(product: Product) {
-  const images = product.images.map((image) => canonicalUrl(image.image_url));
+  const images = product.images
+    .map((image) => publicImageUrl(image.image_url))
+    .filter((url): url is string => Boolean(url));
   const variantPrices = product.variants.map((variant) => variant.price_ngn ?? product.price_ngn);
   const prices = variantPrices.length ? variantPrices : [product.price_ngn];
   const availability = product.variants.length
@@ -19,6 +30,7 @@ export function productJsonLd(product: Product) {
   const sharedOffer = {
     priceCurrency: product.currency_code,
     availability: availability ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+    ...(hasConfiguredSiteUrl() ? { url: canonicalUrl(`/products/${product.slug}`) } : {}),
   };
   const offers = product.variants.length
     ? {

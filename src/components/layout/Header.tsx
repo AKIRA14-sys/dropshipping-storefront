@@ -17,6 +17,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
 
   useEffect(() => {
     if (!menuOpen) return;
+    const triggerButton = triggerRef.current;
     const drawer = document.getElementById("navigation-drawer");
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -49,7 +50,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", onKeyDown);
-      triggerRef.current?.focus({ preventScroll: true });
+      triggerButton?.focus({ preventScroll: true });
     };
   }, [menuOpen]);
 

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { ImageOff } from "lucide-react";
+import { isOptimizableImageSrc } from "@/lib/utils";
 
 type ProductCardImageProps = {
   src: string;
@@ -36,6 +37,7 @@ export function ProductCardImage({ src, fallbackSrc, alt, sizes, className }: Pr
       fill
       sizes={sizes}
       className={className}
+      unoptimized={!isOptimizableImageSrc(currentSource)}
       onError={() => setFailedSources((previous) => new Set(previous).add(currentSource))}
     />
   );
