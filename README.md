@@ -8,7 +8,7 @@ The catalog starts with 14 departments—Phones & Mobile Devices, Computers & La
 
 The source project is in the existing GitHub repository, while live Supabase and Vercel production services remain owner-connected outside this workspace. No sample products, prices, reviews, stock, or sales are seeded. Product cards and product detail pages appear only for active owner-published catalog records. Categories remain browsable while empty, with a distinct message for an unconfigured catalog, a failed catalog request, and a genuinely empty inventory.
 
-Customers can explore as guests, keep a device-based cart and wishlist, or use Supabase Auth for an account whose profile, saved addresses, cart, wishlist, and private order history are protected by row-level security. Wishlist lives alongside the bag in the Cart destination. **Checkout is intentionally closed:** no delivery form is collected, no order is created, and no payment is taken. The payment provider, verified server-side order flow, fulfillment tools, store-admin dashboard, customer emails, delivery rules and final legal policies are not connected yet.
+Customers can explore as guests, keep a device-based cart and wishlist, or use Supabase Auth for an account whose profile, saved addresses, cart, wishlist, and private order history are protected by row-level security. Wishlist lives alongside the bag in the Cart destination. **Paystack server-verified NGN checkout + Nigerian state shipping rate calculator** is built in and fails closed until configured: when `PAYSTACK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and active `public.shipping_zones` rows are set, signed-in customers can select a Nigerian delivery state, see live shipping rates and free-shipping thresholds, pay securely via Paystack (Card, Bank Transfer, USSD), and have their payment verified server-side via both callback (`/api/orders/verify`) and HMAC-SHA512 webhook (`/api/webhooks/paystack`) before any order is marked `paid` or stock is deducted. When unconfigured, checkout remains safely in preview mode.
 
 The supplied photographs are used only as category artwork where configured; they are never treated as a product listing. Real product photos, prices, stock, variants, descriptions, supplier details, promotions, shipping terms and support contact must be supplied and verified by the store owner.
 
@@ -22,16 +22,16 @@ src/components/layout/           Header search, department drawer, logo, footer 
 src/components/home/             Live-product spotlight, departments and catalog collections
 src/components/categories/       Department artwork and visual fallbacks
 src/components/products/         Product cards, filters, gallery, wishlist and purchase controls
-src/components/cart/             Combined cart/wishlist views and paused checkout preview
+src/components/cart/             Combined cart/wishlist views, state shipping calculator and Paystack checkout
 src/components/account/          Protected profile, addresses and private order history
 src/components/auth/             Sign-in, OTP sign-up, account gate and password recovery forms
 src/context/                     Auth, cart and wishlist state
 src/hooks/                       Cart and catalog-filter hooks
-src/lib/                         Supabase, targeted live product/category queries, SEO and helpers
+src/lib/                         Supabase, Paystack, shipping calculator, live catalog queries, SEO and helpers
 src/data/                        Offline category presentation fallback; no product inventory
 src/config/                      NEXTVO identity, currency and optional public links
 supabase/config.toml             Local Supabase CLI configuration
-supabase/migrations/             Eight ordered schema/security migrations
+supabase/migrations/             Nine ordered schema/security/checkout migrations
 supabase/seed.sql                14 departments and subcategories only
 tests/                           Automated Vitest unit/component tests and staging smoke checklists
 ```
@@ -61,15 +61,21 @@ GitHub Actions (`.github/workflows/ci.yml`) runs formatting, ESLint, TypeScript,
 
 ## Supabase setup
 
-1. Create/select the store's Supabase project. Apply every file in `supabase/migrations/` in numerical order, from `001_create_categories.sql` through `008_orders_currency_code.sql`, then run `supabase/seed.sql` (or use the Supabase CLI with `supabase/config.toml` via `npx supabase db reset` locally). The seed creates only the 14 departments and their subcategories—no products, inventory, promotions, reviews, orders or customer data. Migration `007` upgrades legacy category records without changing their IDs, adds category artwork URLs, and keeps legacy category links working through Next.js redirects; migration `008` adds ISO `currency_code` constraints and order currency columns.
-2. In **Project Settings → API**, copy the project URL and anon/publishable key into `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`). These are public client values. Never add a Supabase service-role key to a `NEXT_PUBLIC_` variable, this repository or the browser.
+1. Create/select the store's Supabase project. Apply every file in `supabase/migrations/` in numerical order, from `001_create_categories.sql` through `009_paystack_checkout_and_shipping_zones.sql`, then run `supabase/seed.sql` (or use the Supabase CLI with `supabase/config.toml` via `npx supabase db reset` locally). The seed creates only the 14 departments and their subcategories—no products, inventory, shipping rates, promotions, reviews, orders or customer data. Migration `007` upgrades legacy category records without changing their IDs, adds category artwork URLs, and keeps legacy category links working through Next.js redirects; migration `008` adds ISO `currency_code` constraints and order currency columns; migration `009` adds `public.shipping_zones` and `service_role`-only Paystack checkout & idempotent stock-deduction RPCs.
+2. In **Project Settings → API**, copy the project URL and anon/publishable key into `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`). Copy the secret `service_role` key into server-only `SUPABASE_SERVICE_ROLE_KEY`. Never add a service-role or Paystack secret key to a `NEXT_PUBLIC_` variable, this repository or the browser.
 3. In **Authentication → URL Configuration**, set the deployed site URL and include `/reset-password` (and `/api/auth/redirect` if used) in the allowed redirect URLs. Enable email OTP and password sign-in, configure the email template to deliver a six-digit verification code, then test sign-up, sign-in, recovery, Remember me, sign-out, account isolation and saved-item sync.
 4. Add a product only when the owner has accurate current price/currency, stock, options, variants, category/subcategory, product attributes, permitted photos and verified description. Upload actual product photos to the `product-images` bucket in Supabase Storage; shoppers have read-only access. Set featured/new-arrival flags and promotions only when deliberate and current.
 5. Use a separate Supabase test project to verify public catalog reads, search/filter results, image display and private account data. Customer profiles, addresses, carts, wishlists, orders and order items are protected by `auth.uid()`-based RLS. The original public order-creation and email/tracking RPCs have been revoked and removed.
 
-### Orders and payments
+### Orders, shipping zones, and Paystack checkout
 
-The order API responds with `410 Gone`; the checkout UI is informational and cannot create an order. No payment provider, payment verification, webhook, fulfillment automation, admin inventory tool or live order-confirmation email is connected. Do not represent a manual database row as a paid order. A later payment/order implementation requires a separately reviewed, server-side flow that verifies provider status before marking any order as paid.
+Checkout fails closed by default and opens automatically when all three conditions are met:
+
+1. `SUPABASE_SERVICE_ROLE_KEY` is configured on the server.
+2. `PAYSTACK_SECRET_KEY` (`sk_test_...` in staging or `sk_live_...` in production) is configured on the server.
+3. At least one active row exists in `public.shipping_zones` (for example, a Lagos zone and an `is_fallback = true` nationwide zone with your real courier fees, free-shipping thresholds, and estimated business days).
+
+Configure your Paystack Dashboard webhook URL to `https://<your-domain>/api/webhooks/paystack`. Every order is created on the server (`POST /api/orders/create`) using live Supabase catalog prices, live stock validation, and the matched `shipping_zones` rate for the customer's Nigerian state. Orders start in `status = 'awaiting_payment'` / `payment_status = 'pending'` and transition to `paid` (with row-locked idempotent stock deduction and server cart clearing) only after Paystack transaction verification (`POST /api/orders/verify`) or a valid HMAC-SHA512 `charge.success` webhook (`POST /api/webhooks/paystack`). Public unauthenticated tracking (`/api/orders/track`) remains closed (`410 Gone`) in favor of authenticated `/account/orders`.
 
 ## Vercel deployment
 

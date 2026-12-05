@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { formatAttributeValue, STRUCTURED_ATTRIBUTE_KEYS } from "@/lib/product-attributes";
+import { getCheckoutRuntimeStatus } from "@/lib/paystack";
 import { getProductBySlug, getRelatedProducts } from "@/lib/products";
 import { ProductGallery } from "@/components/products/ProductGallery";
 import { ProductPurchasePanel } from "@/components/products/ProductPurchasePanel";
@@ -74,7 +75,10 @@ export default async function ProductPage({ params }: { params: Params }) {
   const { slug } = await params;
   const product = await getProductBySlug(slug);
   if (!product) notFound();
-  const related = await getRelatedProducts(product.category_id, product.id, 4);
+  const [related, checkoutStatus] = await Promise.all([
+    getRelatedProducts(product.category_id, product.id, 4),
+    getCheckoutRuntimeStatus(),
+  ]);
   const descriptionAvailable = Boolean(product.description.trim());
   const shortDescription =
     typeof product.attributes?.short_description === "string"
@@ -111,7 +115,7 @@ export default async function ProductPage({ params }: { params: Params }) {
             </span>
             {product.brand && <p className="detail-brand">{product.brand}</p>}
             <h1>{product.name}</h1>
-            <ProductPurchasePanel product={product} />
+            <ProductPurchasePanel product={product} checkoutEnabled={checkoutStatus.enabled} />
             {product.category_name && (
               <p className="detail-category-link">
                 More from <Link href={`/categories/${product.category_slug}`}>{product.category_name}</Link>
