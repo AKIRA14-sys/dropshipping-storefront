@@ -1,9 +1,228 @@
 import { NextResponse } from "next/server";
+import { CART_UUID_PATTERN } from "@/lib/cart-utils";
+import { getCheckoutRuntimeStatus, initializePaystackTransaction, nairaToKobo } from "@/lib/paystack";
+import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
+import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export async function POST() {
-  return NextResponse.json(
-    { error: "Checkout is not open yet. No order was created and no payment was taken." },
-    { status: 410, headers: { "Cache-Control": "no-store" } },
-  );
+const MAX_BODY_BYTES = 16_000;
+
+interface CreateOrderBody {
+  delivery?: {
+    recipientName?: unknown;
+    phone?: unknown;
+    addressLine1?: unknown;
+    addressLine2?: unknown;
+    city?: unknown;
+    stateRegion?: unknown;
+    postalCode?: unknown;
+    countryCode?: unknown;
+    deliveryNote?: unknown;
+  };
+  items?: unknown;
+  saveAddress?: unknown;
+  addressLabel?: unknown;
+}
+
+interface CreatedOrderRpcResult {
+  order_id: string;
+  tracking_code: string;
+  payment_reference: string;
+  subtotal_amount_ngn: number;
+  shipping_fee_ngn: number;
+  total_amount_ngn: number;
+  currency_code: string;
+  shipping_zone_name: string;
+}
+
+function callbackBaseOrigin(request: Request): string {
+  if (hasConfiguredSiteUrl()) return getSiteUrl();
+  const incoming = new URL(request.url);
+  return incoming.origin;
+}
+
+export async function POST(request: Request) {
+  const noStoreHeaders = { "Cache-Control": "private, no-store" };
+
+  const runtimeStatus = await getCheckoutRuntimeStatus();
+  if (!runtimeStatus.enabled) {
+    return NextResponse.json(
+      { error: "Checkout is not open yet. No order was created and no payment was taken." },
+      { status: 503, headers: noStoreHeaders },
+    );
+  }
+
+  const declaredSize = Number(request.headers.get("content-length") || 0);
+  if (declaredSize > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: "Request is too large." }, { status: 413, headers: noStoreHeaders });
+  }
+
+  const user = await verifyAuthenticatedUser(request);
+  if (!user || !user.email) {
+    return NextResponse.json(
+      { error: "Please sign in with a verified email address to continue to checkout." },
+      { status: 401, headers: noStoreHeaders },
+    );
+  }
+
+  const admin = getSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "Checkout service is unavailable right now." },
+      { status: 503, headers: noStoreHeaders },
+    );
+  }
+
+  let body: CreateOrderBody;
+  try {
+    const raw = await request.text();
+    if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: "Request is too large." }, { status: 413, headers: noStoreHeaders });
+    }
+    body = JSON.parse(raw) as CreateOrderBody;
+  } catch {
+    return NextResponse.json(
+      { error: "Could not read checkout request." },
+      { status: 400, headers: noStoreHeaders },
+    );
+  }
+
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 25) {
+    return NextResponse.json(
+      { error: "Your cart must contain between 1 and 25 items." },
+      { status: 400, headers: noStoreHeaders },
+    );
+  }
+
+  const normalizedItems: { product_id: string; variant_id: string | null; quantity: number }[] = [];
+  for (const rawItem of body.items) {
+    if (!rawItem || typeof rawItem !== "object") {
+      return NextResponse.json({ error: "Invalid cart item." }, { status: 400, headers: noStoreHeaders });
+    }
+    const item = rawItem as Record<string, unknown>;
+    const productId = typeof item.productId === "string" ? item.productId.trim() : "";
+    const variantId =
+      item.variantId === null || item.variantId === undefined
+        ? null
+        : typeof item.variantId === "string"
+          ? item.variantId.trim()
+          : "invalid";
+    const quantity = Number(item.quantity);
+
+    if (
+      !CART_UUID_PATTERN.test(productId) ||
+      (variantId !== null && !CART_UUID_PATTERN.test(variantId)) ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 20
+    ) {
+      return NextResponse.json(
+        { error: "Invalid cart line item details." },
+        { status: 400, headers: noStoreHeaders },
+      );
+    }
+    normalizedItems.push({ product_id: productId, variant_id: variantId, quantity });
+  }
+
+  const deliveryInput = body.delivery ?? {};
+  const deliveryPayload = {
+    recipientName: typeof deliveryInput.recipientName === "string" ? deliveryInput.recipientName.trim() : "",
+    phone: typeof deliveryInput.phone === "string" ? deliveryInput.phone.trim() : "",
+    addressLine1: typeof deliveryInput.addressLine1 === "string" ? deliveryInput.addressLine1.trim() : "",
+    addressLine2: typeof deliveryInput.addressLine2 === "string" ? deliveryInput.addressLine2.trim() : "",
+    city: typeof deliveryInput.city === "string" ? deliveryInput.city.trim() : "",
+    stateRegion: typeof deliveryInput.stateRegion === "string" ? deliveryInput.stateRegion.trim() : "",
+    postalCode: typeof deliveryInput.postalCode === "string" ? deliveryInput.postalCode.trim() : "",
+    countryCode:
+      typeof deliveryInput.countryCode === "string" ? deliveryInput.countryCode.trim().toUpperCase() : "NG",
+    deliveryNote: typeof deliveryInput.deliveryNote === "string" ? deliveryInput.deliveryNote.trim() : "",
+  };
+
+  const { data: rpcData, error: rpcError } = await admin.rpc("create_checkout_order", {
+    p_user_id: user.id,
+    p_customer_email: user.email,
+    p_delivery: deliveryPayload,
+    p_items: normalizedItems,
+  });
+
+  if (rpcError || !rpcData) {
+    const status = rpcError?.code === "22023" ? 400 : 500;
+    const message =
+      rpcError?.code === "22023"
+        ? rpcError.message
+        : "We could not prepare your order right now. No payment was taken.";
+    return NextResponse.json({ error: message }, { status, headers: noStoreHeaders });
+  }
+
+  const created = rpcData as CreatedOrderRpcResult;
+  const amountKobo = nairaToKobo(Number(created.total_amount_ngn));
+  if (amountKobo < 100) {
+    await admin.rpc("mark_failed_paystack_order", { p_payment_reference: created.payment_reference });
+    return NextResponse.json(
+      { error: "Order total must be at least ₦1.00 to process payment." },
+      { status: 400, headers: noStoreHeaders },
+    );
+  }
+
+  if (body.saveAddress === true) {
+    const label =
+      typeof body.addressLabel === "string" && body.addressLabel.trim()
+        ? body.addressLabel.trim().slice(0, 40)
+        : "Delivery";
+    await admin.from("customer_addresses").insert({
+      user_id: user.id,
+      label,
+      recipient_name: deliveryPayload.recipientName,
+      phone: deliveryPayload.phone,
+      address_line_1: deliveryPayload.addressLine1,
+      address_line_2: deliveryPayload.addressLine2,
+      city: deliveryPayload.city,
+      state_region: deliveryPayload.stateRegion,
+      postal_code: deliveryPayload.postalCode,
+      country_code: "NG",
+      is_default: false,
+    });
+  }
+
+  try {
+    const callbackUrl = `${callbackBaseOrigin(request)}/checkout/verify`;
+    const initialized = await initializePaystackTransaction({
+      email: user.email,
+      amountKobo,
+      reference: created.payment_reference,
+      callbackUrl,
+      metadata: {
+        order_id: created.order_id,
+        tracking_code: created.tracking_code,
+        user_id: user.id,
+      },
+    });
+
+    await admin
+      .from("orders")
+      .update({ paystack_access_code: initialized.accessCode })
+      .eq("id", created.order_id);
+
+    return NextResponse.json(
+      {
+        authorizationUrl: initialized.authorizationUrl,
+        reference: initialized.reference,
+        orderId: created.order_id,
+        trackingCode: created.tracking_code,
+        subtotalAmountNgn: Number(created.subtotal_amount_ngn),
+        shippingFeeNgn: Number(created.shipping_fee_ngn),
+        totalAmountNgn: Number(created.total_amount_ngn),
+        currencyCode: "NGN",
+      },
+      { status: 201, headers: noStoreHeaders },
+    );
+  } catch {
+    await admin.rpc("mark_failed_paystack_order", { p_payment_reference: created.payment_reference });
+    return NextResponse.json(
+      {
+        error: "Could not connect to Paystack right now. Your order was cancelled and no payment was taken.",
+      },
+      { status: 502, headers: noStoreHeaders },
+    );
+  }
 }

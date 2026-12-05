@@ -10,16 +10,24 @@ import { formatDate, formatPrice } from "@/lib/utils";
 interface OrderItem {
   id: string;
   product_name: string;
+  variant_label?: string | null;
   quantity: number;
   unit_price_ngn: number;
   line_total_ngn: number;
   currency_code?: string;
 }
+
 interface Order {
   id: string;
   tracking_code: string | null;
   status: string;
   payment_status: string;
+  subtotal_amount_ngn?: number;
+  shipping_fee_ngn?: number;
+  shipping_zone_name?: string;
+  delivery_address?: string;
+  delivery_city?: string;
+  delivery_state?: string;
   total_amount_ngn: number;
   currency_code?: string;
   created_at: string;
@@ -47,7 +55,7 @@ export function OrderDetail({ orderId }: { orderId: string }) {
       const primary = await client!
         .from("orders")
         .select(
-          "id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at,order_items(id,product_name,quantity,unit_price_ngn,line_total_ngn,currency_code)",
+          "id,tracking_code,status,payment_status,subtotal_amount_ngn,shipping_fee_ngn,shipping_zone_name,delivery_address,delivery_city,delivery_state,total_amount_ngn,currency_code,created_at,order_items(id,product_name,variant_label,quantity,unit_price_ngn,line_total_ngn,currency_code)",
         )
         .eq("id", orderId)
         .eq("user_id", userId!)
@@ -101,6 +109,9 @@ export function OrderDetail({ orderId }: { orderId: string }) {
   }
 
   const orderCurrency = (order.currency_code || storeCurrency || "NGN").toUpperCase();
+  const hasShippingBreakdown =
+    typeof order.subtotal_amount_ngn === "number" && typeof order.shipping_fee_ngn === "number";
+
   return (
     <article className="order-detail-card">
       <Link href="/account/orders" className="back-link">
@@ -113,6 +124,15 @@ export function OrderDetail({ orderId }: { orderId: string }) {
         <span className={`order-status status-${order.status}`}>{humanize(order.status)}</span>
         <span className="payment-status">Payment: {humanize(order.payment_status)}</span>
       </div>
+      {order.delivery_address && (
+        <div className="order-delivery-summary">
+          <h3>Delivery address</h3>
+          <p>
+            {order.delivery_address}, {order.delivery_city}
+            {order.delivery_state ? `, ${order.delivery_state}` : ""}
+          </p>
+        </div>
+      )}
       <h3>Items</h3>
       <ul className="order-line-list">
         {order.order_items.map((item) => {
@@ -120,7 +140,8 @@ export function OrderDetail({ orderId }: { orderId: string }) {
           return (
             <li key={item.id}>
               <span>
-                {item.product_name} × {item.quantity}
+                {item.product_name}
+                {item.variant_label ? ` (${item.variant_label})` : ""} × {item.quantity}
                 <small>{formatPrice(Number(item.unit_price_ngn), itemCurrency)} each</small>
               </span>
               <strong>{formatPrice(Number(item.line_total_ngn), itemCurrency)}</strong>
@@ -128,6 +149,22 @@ export function OrderDetail({ orderId }: { orderId: string }) {
           );
         })}
       </ul>
+      {hasShippingBreakdown && (
+        <div className="order-breakdown">
+          <div className="order-detail-subline">
+            <span>Items subtotal</span>
+            <span>{formatPrice(Number(order.subtotal_amount_ngn), orderCurrency)}</span>
+          </div>
+          <div className="order-detail-subline">
+            <span>Delivery{order.shipping_zone_name ? ` (${order.shipping_zone_name})` : ""}</span>
+            <span>
+              {Number(order.shipping_fee_ngn) === 0
+                ? "Free"
+                : formatPrice(Number(order.shipping_fee_ngn), orderCurrency)}
+            </span>
+          </div>
+        </div>
+      )}
       <div className="order-detail-total">
         <span>Order total</span>
         <strong>{formatPrice(Number(order.total_amount_ngn), orderCurrency)}</strong>

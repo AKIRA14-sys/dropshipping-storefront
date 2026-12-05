@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { NIGERIA_STATES } from "@/lib/shipping";
 import type { AddressInput } from "@/types/cart";
 
 interface Address extends AddressInput {
@@ -297,11 +298,17 @@ export function AddressBook() {
             <span>State / region</span>
             <input
               autoComplete="address-level1"
+              list={form.country_code.trim().toUpperCase() === "NG" ? "nigeria-states-list" : undefined}
               value={form.state_region}
               onChange={(event) => update("state_region", event.target.value)}
               maxLength={100}
               required
             />
+            <datalist id="nigeria-states-list">
+              {NIGERIA_STATES.map((stateName) => (
+                <option key={stateName} value={stateName} />
+              ))}
+            </datalist>
           </label>
           <label className="form-field">
             <span>Postal code (optional)</span>

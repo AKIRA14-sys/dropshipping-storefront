@@ -6283,6 +6283,204 @@ textarea {
   margin-top: 12px;
 }
 
+/* Paystack checkout & shipping calculator */
+.checkout-active-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.85fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 22px;
+}
+
+@media (max-width: 900px) {
+  .checkout-active-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.checkout-delivery-panel {
+  display: grid;
+  gap: 18px;
+}
+
+.checkout-delivery-panel .account-panel-heading h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkout-summary-card {
+  position: sticky;
+  top: 92px;
+}
+
+.checkout-line-items {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--app-line);
+}
+
+.shipping-eta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+
+.checkout-grand-total {
+  padding-top: 14px;
+  margin-top: 10px;
+  border-top: 1px solid var(--app-line);
+  font-size: 16px;
+}
+
+.checkout-pay-button {
+  width: 100%;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.free-shipping-banner {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(117, 191, 255, 0.25);
+  border-radius: 14px;
+  background: rgba(82, 120, 205, 0.1);
+}
+
+.free-shipping-banner p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--app-text);
+}
+
+.free-shipping-unlocked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #7ee787 !important;
+}
+
+.free-shipping-track {
+  height: 6px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.free-shipping-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5da8ff, #7ee787);
+  transition: width 0.25s ease;
+}
+
+.shipping-zone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 22px 0 28px;
+}
+
+.shipping-zone-card {
+  padding: 18px 20px;
+  border: 1px solid var(--app-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  display: grid;
+  gap: 8px;
+}
+
+.shipping-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shipping-zone-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 16px;
+}
+
+.shipping-zone-fee {
+  font-weight: 700;
+  color: #75bfff;
+}
+
+.shipping-zone-states {
+  margin: 0;
+  font-size: 13px;
+  color: var(--app-muted);
+}
+
+.shipping-zone-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--app-text);
+}
+
+.shipping-zone-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.order-delivery-summary {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--app-line);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.order-delivery-summary h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.order-delivery-summary p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--app-muted);
+}
+
+.order-breakdown {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--app-line);
+}
+
+.order-detail-subline {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--app-muted);
+}
+
+.availability-low {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.status-awaiting_payment {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+}
+
 /* Final reduced-motion override covering all animations and transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -1,17 +1,29 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, ShoppingBag } from "lucide-react";
+import { ArrowRight, Minus, Plus, ShoppingBag } from "lucide-react";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
+import { useCart } from "@/context/CartContext";
 import type { Product, ProductVariant } from "@/types/product";
 import { formatPrice } from "@/lib/utils";
 
-export function ProductPurchasePanel({ product }: { product: Product }) {
+export function ProductPurchasePanel({
+  product,
+  checkoutEnabled = false,
+}: {
+  product: Product;
+  checkoutEnabled?: boolean;
+}) {
+  const router = useRouter();
+  const { addItem, verification } = useCart();
   const [options, setOptions] = useState<Record<string, string>>({});
   const [simpleVariant, setSimpleVariant] = useState("");
   const [quantity, setQuantity] = useState(1);
+  const [buyingNow, setBuyingNow] = useState(false);
+
   const optionKeys = useMemo(
     () => [...new Set(product.variants.flatMap((variant) => Object.keys(variant.options)))],
     [product.variants],
@@ -35,9 +47,38 @@ export function ProductPurchasePanel({ product }: { product: Product }) {
   const onSale = comparePrice !== null && comparePrice > selectedPrice;
   const maxQuantity = stock === null ? 0 : Math.min(20, stock);
   const canChooseQuantity = product.variants.length === 0 || selectedVariant !== null;
+  const canBuyNow =
+    checkoutEnabled &&
+    product.currency_code.toUpperCase() === "NGN" &&
+    verification === "verified" &&
+    canChooseQuantity &&
+    (stock ?? 0) > 0;
+
   useEffect(() => {
     setQuantity(1);
   }, [selectedVariant?.id, stock]);
+
+  async function handleBuyNow() {
+    if (!canBuyNow || buyingNow) return;
+    setBuyingNow(true);
+    const added = await addItem(product, quantity, selectedVariant);
+    setBuyingNow(false);
+    if (added) router.push("/checkout");
+  }
+
+  function availabilityText() {
+    if (!baseAvailable) return "Currently unavailable";
+    if (selectedVariant) {
+      if (stock === 0) return "This option is unavailable";
+      if (stock !== null && stock <= 5) return `Only ${stock} left in stock`;
+      return `${stock} available`;
+    }
+    if (product.variants.length) return "Availability varies by option";
+    if (product.stock_quantity <= 5) return `Only ${product.stock_quantity} left in stock`;
+    return `${product.stock_quantity} available`;
+  }
+
+  const isLowStock = stock !== null && stock > 0 && stock <= 5;
 
   return (
     <div className="purchase-panel">
@@ -86,16 +127,13 @@ export function ProductPurchasePanel({ product }: { product: Product }) {
             </select>
           </label>
         ))}
-      <p className={`availability ${stock === 0 || !baseAvailable ? "availability-out" : ""}`} role="status">
-        {!baseAvailable
-          ? "Currently unavailable"
-          : selectedVariant
-            ? stock === 0
-              ? "This option is unavailable"
-              : `${stock} available`
-            : product.variants.length
-              ? "Availability varies by option"
-              : `${product.stock_quantity} available`}
+      <p
+        className={`availability ${stock === 0 || !baseAvailable ? "availability-out" : ""} ${
+          isLowStock ? "availability-low" : ""
+        }`.trim()}
+        role="status"
+      >
+        {availabilityText()}
       </p>
       {canChooseQuantity && (
         <div className="quantity-picker" aria-label="Quantity">
@@ -134,25 +172,46 @@ export function ProductPurchasePanel({ product }: { product: Product }) {
             actionLabel="Add to Cart"
           />
         )}
-        <button
-          type="button"
-          className="button button-outline buy-now-button"
-          disabled
-          aria-describedby="checkout-unavailable-note"
-        >
-          Buy now · unavailable
-        </button>
+        {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
+          <button
+            type="button"
+            className="button button-outline buy-now-button"
+            disabled={!canBuyNow || buyingNow}
+            onClick={() => void handleBuyNow()}
+          >
+            {buyingNow ? (
+              "Preparing checkout…"
+            ) : (
+              <>
+                Buy now <ArrowRight size={15} />
+              </>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="button button-outline buy-now-button"
+            disabled
+            aria-describedby="checkout-unavailable-note"
+          >
+            Buy now · unavailable
+          </button>
+        )}
       </div>
       <WishlistButton product={product} />
-      <p className="purchase-note" id="checkout-unavailable-note">
-        Checkout is not open yet. Your bag can be saved, but the store cannot accept or confirm an order until
-        verified payments and order handling are connected.
-      </p>
+      {!checkoutEnabled && (
+        <p className="purchase-note" id="checkout-unavailable-note">
+          Checkout is not open yet. Your bag can be saved, but the store cannot accept or confirm an order
+          until Paystack and active shipping zones are configured.
+        </p>
+      )}
       <div className="delivery-note">
         <strong>Delivery & returns</strong>
         <p>
-          Delivery coverage, charges, timing and return terms have not been confirmed. See{" "}
-          <Link href="/shipping">shipping information</Link> and{" "}
+          {checkoutEnabled
+            ? "Delivery rates are calculated by Nigerian state at checkout."
+            : "Delivery coverage, charges, timing and return terms are published before checkout opens."}{" "}
+          See <Link href="/shipping">shipping information</Link> and{" "}
           <Link href="/returns">returns information</Link>.
         </p>
       </div>
