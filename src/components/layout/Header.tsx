@@ -2,8 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { Flame, Grid2X2, Heart, ShieldCheck, ShoppingBag, Sparkles, Truck, UserRound } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  Flame,
+  Grid2X2,
+  Heart,
+  PackageCheck,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Truck,
+  UserRound,
+} from "lucide-react";
 import type { Category } from "@/types/category";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
@@ -58,6 +68,23 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
     };
   }, [menuOpen]);
 
+  function handleCartClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      pathname === "/cart" ||
+      pathname === "/checkout"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    window.dispatchEvent(new CustomEvent("storefront:open-cart-drawer"));
+  }
+
   return (
     <header className="site-header app-site-header">
       <div className="retail-topbar">
@@ -69,14 +96,16 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
             <span className="topbar-divider" aria-hidden="true">
               ·
             </span>
-            <span>
+            <span className="topbar-secondary-promise">
               <Truck size={13} aria-hidden="true" /> Statewide Delivery Across Nigeria
             </span>
           </div>
           <nav className="retail-topbar-links" aria-label="Customer service shortcuts">
+            <Link href="/track">
+              <PackageCheck size={13} aria-hidden="true" /> Track Order
+            </Link>
             <Link href="/shipping">Shipping</Link>
             <Link href="/faq">Help & FAQs</Link>
-            <Link href="/account/orders">Track My Orders</Link>
           </nav>
         </div>
       </div>
@@ -93,7 +122,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
 
         <div className="header-actions app-header-actions">
           <Link className="header-action-link app-header-me" href="/account" aria-label="Account">
-            <UserRound size={20} strokeWidth={1.85} />
+            <UserRound size={19} strokeWidth={1.9} />
             <span>Account</span>
           </Link>
           <Link
@@ -101,14 +130,19 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
             href="/cart?view=saved"
             aria-label={`Saved items, ${wishlistCount} saved`}
           >
-            <Heart size={20} strokeWidth={1.85} />
+            <Heart size={19} strokeWidth={1.9} />
             <span>Saved</span>
             {wishlistCount > 0 && (
               <b className="bag-count wishlist-count">{wishlistCount > 99 ? "99+" : wishlistCount}</b>
             )}
           </Link>
-          <Link className="bag-link app-header-cart" href="/cart" aria-label={`Cart, ${itemCount} items`}>
-            <ShoppingBag size={20} strokeWidth={1.85} />
+          <Link
+            className="bag-link app-header-cart"
+            href="/cart"
+            onClick={handleCartClick}
+            aria-label={`Cart, ${itemCount} items`}
+          >
+            <ShoppingBag size={19} strokeWidth={1.9} />
             <span>Cart</span>
             {itemCount > 0 && <b className="bag-count">{itemCount > 99 ? "99+" : itemCount}</b>}
           </Link>

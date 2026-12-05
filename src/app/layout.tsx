@@ -6,6 +6,7 @@ import { WishlistProvider } from "@/context/WishlistContext";
 import { SiteHeader } from "@/components/layout/Header";
 import { SiteFooter } from "@/components/layout/Footer";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
+import { CartDrawer } from "@/components/cart/CartDrawer";
 import { canIndexSite, storeDescription, storeName } from "@/config/store";
 import { getSiteUrl } from "@/lib/supabase/client";
 import { getCategories } from "@/lib/categories";
@@ -53,6 +54,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
               <main id="main-content">{children}</main>
               <SiteFooter />
               <MobileBottomNav />
+              <CartDrawer />
             </CartProvider>
           </WishlistProvider>
         </AuthProvider>
