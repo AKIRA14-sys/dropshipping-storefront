@@ -3,28 +3,47 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Minus, Plus, ShoppingBag } from "lucide-react";
+import {
+  ArrowRight,
+  Clock,
+  Eye,
+  MessageCircle,
+  Minus,
+  Plus,
+  QrCode,
+  RotateCcw,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Truck,
+} from "lucide-react";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
-import { WishlistButton } from "@/components/products/WishlistButton";
 import { DeliveryEstimator } from "@/components/products/DeliveryEstimator";
 import { ShareProductButton } from "@/components/products/ShareProductButton";
+import { WishlistButton } from "@/components/products/WishlistButton";
 import { useCart } from "@/context/CartContext";
+import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_SETTINGS, formatWhatsAppHref } from "@/lib/store-settings";
 import type { Product, ProductVariant } from "@/types/product";
+import type { PaymentPlan, PromoRuntimeState, StoreSettings } from "@/types/store-settings";
 import { formatPrice } from "@/lib/utils";
 
 export function ProductPurchasePanel({
   product,
   checkoutEnabled = false,
+  storeSettings = DEFAULT_STORE_SETTINGS,
+  promo = DEFAULT_PROMO_RUNTIME,
 }: {
   product: Product;
   checkoutEnabled?: boolean;
+  storeSettings?: StoreSettings;
+  promo?: PromoRuntimeState;
 }) {
   const router = useRouter();
   const { addItem, verification } = useCart();
   const [options, setOptions] = useState<Record<string, string>>({});
   const [simpleVariant, setSimpleVariant] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const [buyingNow, setBuyingNow] = useState(false);
+  const [buyingPlan, setBuyingPlan] = useState<PaymentPlan | null>(null);
 
   const optionKeys = useMemo(
     () => [...new Set(product.variants.flatMap((variant) => Object.keys(variant.options)))],
@@ -49,7 +68,7 @@ export function ProductPurchasePanel({
   const onSale = comparePrice !== null && comparePrice > selectedPrice;
   const maxQuantity = stock === null ? 0 : Math.min(20, stock);
   const canChooseQuantity = product.variants.length === 0 || selectedVariant !== null;
-  const canBuyNow =
+  const canDirectCheckout =
     checkoutEnabled &&
     product.currency_code.toUpperCase() === "NGN" &&
     verification === "verified" &&
@@ -60,27 +79,31 @@ export function ProductPurchasePanel({
     setQuantity(1);
   }, [selectedVariant?.id, stock]);
 
-  async function handleBuyNow() {
-    if (!canBuyNow || buyingNow) return;
-    setBuyingNow(true);
+  async function handleQuickCheckout(plan: PaymentPlan) {
+    if (!canDirectCheckout || buyingPlan) return;
+    setBuyingPlan(plan);
     const added = await addItem(product, quantity, selectedVariant);
-    setBuyingNow(false);
-    if (added) router.push("/checkout");
+    setBuyingPlan(null);
+    if (added) router.push(`/checkout?plan=${plan}`);
   }
 
   function availabilityText() {
-    if (!baseAvailable) return "Currently unavailable";
+    if (!baseAvailable) return "Out of stock right now";
     if (selectedVariant) {
       if (stock === 0) return "This option is unavailable";
       if (stock !== null && stock <= 5) return `Only ${stock} left in stock`;
-      return `${stock} available`;
+      return `${stock} available — tested before dispatch`;
     }
-    if (product.variants.length) return "Availability varies by option";
+    if (product.variants.length) return "Choose your option above to see stock";
     if (product.stock_quantity <= 5) return `Only ${product.stock_quantity} left in stock`;
-    return `${product.stock_quantity} available`;
+    return `${product.stock_quantity} available — tested before dispatch`;
   }
 
   const isLowStock = stock !== null && stock > 0 && stock <= 5;
+  const whatsappOrderHref = formatWhatsAppHref(
+    storeSettings.whatsappNumber,
+    `Hello NEXTVO, I want to order ${product.name}${selectedVariant ? ` (${selectedVariant.label})` : ""} — ${formatPrice(selectedPrice, product.currency_code)} × ${quantity}.`,
+  );
 
   return (
     <div className="purchase-panel">
@@ -88,9 +111,20 @@ export function ProductPurchasePanel({
         <strong>{formatPrice(selectedPrice, product.currency_code)}</strong>
         {onSale && comparePrice !== null && <del>{formatPrice(comparePrice, product.currency_code)}</del>}
       </div>
-      {onSale && comparePrice !== null && (
-        <p className="sale-explanation">Current published price compared with the store's original price.</p>
+
+      {promo.active && promo.remainingSpots > 0 && (
+        <div className="pdp-first20-pill">
+          <Sparkles size={14} aria-hidden="true" />
+          <span>
+            <strong>
+              First {promo.limit} Orders Offer ({promo.remainingSpots} left):
+            </strong>{" "}
+            {promo.freeIbadanDelivery ? "Free Ibadan Delivery" : "Fast Ibadan Dispatch"}
+            {promo.giftLabel ? ` + ${promo.giftLabel}` : ""}
+          </span>
+        </div>
       )}
+
       {product.variants.length > 0 &&
         (optionKeys.length ? (
           optionKeys.map((key) => {
@@ -129,6 +163,7 @@ export function ProductPurchasePanel({
             </select>
           </label>
         ))}
+
       <p
         className={`availability ${stock === 0 || !baseAvailable ? "availability-out" : ""} ${
           isLowStock ? "availability-low" : ""
@@ -137,6 +172,7 @@ export function ProductPurchasePanel({
       >
         {availabilityText()}
       </p>
+
       {canChooseQuantity && (
         <div className="quantity-picker" aria-label="Quantity">
           <span>Quantity</span>
@@ -161,68 +197,132 @@ export function ProductPurchasePanel({
           </div>
         </div>
       )}
-      <div className="purchase-actions">
-        {product.variants.length > 0 && !selectedVariant ? (
-          <button type="button" className="button button-dark add-button" disabled>
-            <ShoppingBag size={16} /> Choose an option
-          </button>
-        ) : (
-          <AddToCartButton
-            product={product}
-            selectedVariant={selectedVariant}
-            quantity={quantity}
-            actionLabel="Add to Cart"
-          />
-        )}
+
+      {/* Two Ways to Pay + Add to Cart + WhatsApp Order */}
+      <div className="pdp-checkout-stack">
         {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
-          <button
-            type="button"
-            className="button button-outline buy-now-button"
-            disabled={!canBuyNow || buyingNow}
-            onClick={() => void handleBuyNow()}
-          >
-            {buyingNow ? (
-              "Preparing checkout…"
-            ) : (
-              <>
-                Buy now <ArrowRight size={15} />
-              </>
+          <div className="pdp-two-pay-grid">
+            <button
+              type="button"
+              className="button button-dark"
+              disabled={!canDirectCheckout || buyingPlan !== null}
+              onClick={() => void handleQuickCheckout("pay_now")}
+            >
+              {buyingPlan === "pay_now" ? (
+                "Opening Checkout…"
+              ) : (
+                <>
+                  Pay Now <ArrowRight size={15} />
+                </>
+              )}
+            </button>
+
+            {storeSettings.podEnabled && (
+              <button
+                type="button"
+                className="button pdp-pod-btn"
+                disabled={!canDirectCheckout || buyingPlan !== null}
+                onClick={() => void handleQuickCheckout("pay_on_delivery")}
+              >
+                {buyingPlan === "pay_on_delivery" ? (
+                  "Opening POD…"
+                ) : (
+                  <>
+                    <QrCode size={15} aria-hidden="true" /> Pay on Delivery
+                  </>
+                )}
+              </button>
             )}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="button button-outline buy-now-button"
-            disabled
-            aria-describedby="checkout-unavailable-note"
+          </div>
+        ) : null}
+
+        <div className="pdp-secondary-cta-row">
+          {product.variants.length > 0 && !selectedVariant ? (
+            <button type="button" className="button button-outline add-button" disabled>
+              <ShoppingBag size={16} /> Choose an option above
+            </button>
+          ) : (
+            <AddToCartButton
+              product={product}
+              selectedVariant={selectedVariant}
+              quantity={quantity}
+              actionLabel="Add to Bag"
+            />
+          )}
+
+          <a
+            href={whatsappOrderHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="button whatsapp-solid-btn"
           >
-            Buy now · unavailable
-          </button>
-        )}
+            <MessageCircle size={16} aria-hidden="true" /> Order on WhatsApp
+          </a>
+        </div>
       </div>
+
+      {storeSettings.podEnabled && (
+        <p className="pdp-pod-explainer">
+          <Eye size={14} aria-hidden="true" /> <strong>Pay on Delivery (Ibadan / Oyo):</strong> Confirm with a{" "}
+          <strong>{formatPrice(storeSettings.commitmentFeeIbadanNgn, "NGN")}</strong> commitment fee
+          (subtracted from your total!), inspect your item when our rider arrives, and pay the remaining
+          balance via Paystack QR code.
+        </p>
+      )}
+
       <div className="pdp-utility-row">
         <WishlistButton product={product} />
         <ShareProductButton productName={product.name} slug={product.slug} />
       </div>
+
+      {/* Ibadan vs Outside Ibadan Clear Delivery Speed Box */}
+      <div className="pdp-ibadan-speed-card">
+        <div className="pdp-speed-row">
+          <Clock size={16} aria-hidden="true" />
+          <div>
+            <strong>Ibadan Local Dispatch ({storeSettings.storeLocation})</strong>
+            <p>{storeSettings.ibadanSameDayNote}</p>
+          </div>
+        </div>
+        <div className="pdp-speed-row">
+          <Truck size={16} aria-hidden="true" />
+          <div>
+            <strong>Outside Ibadan (Nationwide)</strong>
+            <p>{storeSettings.outsideIbadanDeliveryNote}</p>
+          </div>
+        </div>
+      </div>
+
       {product.currency_code.toUpperCase() === "NGN" && (
         <DeliveryEstimator subtotalNgn={selectedPrice * quantity} />
       )}
-      {!checkoutEnabled && (
-        <p className="purchase-note" id="checkout-unavailable-note">
-          Checkout is not open yet. Your bag can be saved, but the store cannot accept or confirm an order
-          until Paystack and active shipping zones are configured.
-        </p>
-      )}
-      <div className="delivery-note">
-        <strong>Delivery & returns</strong>
-        <p>
-          {checkoutEnabled
-            ? "Delivery rates are calculated by Nigerian state at checkout."
-            : "Delivery coverage, charges, timing and return terms are published before checkout opens."}{" "}
-          See <Link href="/shipping">shipping information</Link> and{" "}
-          <Link href="/returns">returns information</Link>.
-        </p>
+
+      <div className="pdp-warranty-strip">
+        <div>
+          <RotateCcw size={15} aria-hidden="true" />
+          <span>
+            <strong>
+              {storeSettings.returnWindowDaysMin}–{storeSettings.returnWindowDaysMax} Days Faulty Replacement:
+            </strong>{" "}
+            Send a short fault video on WhatsApp ({storeSettings.whatsappNumber}) for fast return or exchange.
+          </span>
+        </div>
+        <div>
+          <ShieldCheck size={15} aria-hidden="true" />
+          <span>
+            <strong>Paystack Secured:</strong> Card, One-Time Transfer, or USSD — safe & private under{" "}
+            <strong>NEXTVO</strong>.
+          </span>
+        </div>
       </div>
+
+      <p className="pdp-policy-links">
+        Read full <Link href="/shipping">Shipping info</Link> and{" "}
+        <Link href="/returns">
+          {storeSettings.returnWindowDaysMin}–{storeSettings.returnWindowDaysMax} Day Returns
+        </Link>
+        .
+      </p>
     </div>
   );
 }

@@ -1,28 +1,80 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Truck } from "lucide-react";
+import { Clock, MapPin, MessageCircle, QrCode, Sparkles, Truck } from "lucide-react";
 import { formatDeliveryWindow } from "@/lib/shipping";
+import { formatWhatsAppHref } from "@/lib/store-settings";
+import { getPromoRuntimeState, getStoreSettings } from "@/lib/store-settings-server";
 import { getActiveShippingZones } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/utils";
 
 export const metadata: Metadata = {
-  title: "Shipping and delivery",
-  description: "Published delivery zones, shipping rates and estimated dispatch windows.",
+  title: "Ibadan & Nationwide Delivery",
+  description: "Same-day Ibadan local dispatch, 2–3 day nationwide delivery, and Pay on Delivery details.",
 };
 export const dynamic = "force-dynamic";
 
 export default async function ShippingPage() {
-  const zones = await getActiveShippingZones();
+  const [zones, settings] = await Promise.all([getActiveShippingZones(), getStoreSettings()]);
+  const promo = await getPromoRuntimeState(settings);
+  const whatsappHref = formatWhatsAppHref(
+    settings.whatsappNumber,
+    "Hello NEXTVO, I have a question about delivery to my area.",
+  );
 
   return (
     <article className="section-wrap content-page">
-      <span className="eyebrow">DELIVERY INFORMATION</span>
-      <h1>Shipping & delivery.</h1>
-      {zones.length > 0 ? (
-        <>
-          <p className="lead">
-            Delivery fees are calculated automatically at checkout based on your selected Nigerian state.
+      <span className="eyebrow">FAST IBADAN DISPATCH &amp; NATIONWIDE DELIVERY</span>
+      <h1>Shipping &amp; delivery.</h1>
+      <p className="lead">
+        NEXTVO dispatches from <strong>{settings.storeLocation}</strong> using trusted local dispatch riders
+        in Ibadan and fast nationwide logistics across Nigeria.
+      </p>
+
+      {promo.active && promo.remainingSpots > 0 && (
+        <div className="content-callout">
+          <strong>
+            <Sparkles size={15} aria-hidden="true" /> First {promo.limit} Orders Offer ({promo.remainingSpots}{" "}
+            spots left):
+          </strong>{" "}
+          {promo.freeIbadanDelivery ? "Free delivery inside Ibadan" : "Priority Ibadan dispatch"}
+          {promo.giftLabel ? ` + ${promo.giftLabel}` : ""}. After {promo.limit} confirmed orders, standard
+          Ibadan delivery is {formatPrice(settings.ibadanDeliveryFeeNgn, "NGN")}.
+        </div>
+      )}
+
+      <div className="content-card-grid">
+        <div className="content-card">
+          <span className="card-num">
+            <Clock size={17} />
+          </span>
+          <h2>Inside Ibadan</h2>
+          <p>{settings.ibadanSameDayNote}</p>
+        </div>
+
+        <div className="content-card">
+          <span className="card-num">
+            <Truck size={17} />
+          </span>
+          <h2>Outside Ibadan</h2>
+          <p>{settings.outsideIbadanDeliveryNote}</p>
+        </div>
+
+        <div className="content-card">
+          <span className="card-num">
+            <QrCode size={17} />
+          </span>
+          <h2>Pay on Delivery (Rider QR)</h2>
+          <p>
+            Available in {settings.podCoverage === "ibadan_only" ? "Ibadan / Oyo State" : "Nigeria"} with a{" "}
+            {formatPrice(settings.commitmentFeeIbadanNgn, "NGN")} commitment fee (subtracted from your
+            total!). Scan our rider&apos;s Paystack QR code on arrival to pay your balance.
           </p>
+        </div>
+      </div>
+
+      {zones.length > 0 && (
+        <section className="policy-section">
+          <h2>Published state delivery zones</h2>
           <div className="shipping-zone-grid">
             {zones.map((zone) => {
               const eta = formatDeliveryWindow(zone.estimated_days_min, zone.estimated_days_max);
@@ -30,7 +82,7 @@ export default async function ShippingPage() {
                 <section className="shipping-zone-card" key={zone.id}>
                   <div className="shipping-zone-head">
                     <strong>
-                      <Truck size={16} /> {zone.name}
+                      <MapPin size={16} /> {zone.name}
                     </strong>
                     <span className="shipping-zone-fee">
                       {zone.fee_ngn === 0 ? "Free" : formatPrice(zone.fee_ngn, "NGN")}
@@ -50,29 +102,22 @@ export default async function ShippingPage() {
               );
             })}
           </div>
-        </>
-      ) : (
-        <>
-          <p className="lead">
-            The store has not yet published active delivery zones, charges or dispatch estimates.
-          </p>
-          <div className="content-callout">
-            <strong>No delivery promise is live yet.</strong> Shipping rates will appear here automatically
-            once active rows are configured in <code>public.shipping_zones</code>.
-          </div>
-          <section className="policy-section">
-            <h2>Before purchases open</h2>
-            <p>
-              The store owner configures Nigerian state delivery zones, fees, optional free-shipping
-              thresholds and estimated business days in Supabase before enabling Paystack checkout.
-            </p>
-          </section>
-        </>
+        </section>
       )}
-      <p>
-        For questions, use the verified contact channel on the <Link href="/contact">Contact page</Link>, if
-        one is published.
-      </p>
+
+      <div className="checkout-actions">
+        <a
+          href={whatsappHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="button whatsapp-solid-btn"
+        >
+          <MessageCircle size={16} aria-hidden="true" /> Ask About Delivery on WhatsApp
+        </a>
+        <Link href="/shop" className="button button-outline">
+          Browse Products
+        </Link>
+      </div>
     </article>
   );
 }

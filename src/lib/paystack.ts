@@ -1,5 +1,6 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { getPromoRuntimeState, getStoreSettings } from "@/lib/store-settings-server";
 import { getActiveShippingZones, isSupabaseAdminConfigured } from "@/lib/supabase/server";
 import type { CheckoutRuntimeStatus } from "@/types/shipping";
 
@@ -15,12 +16,15 @@ export function isPaystackConfigured(): boolean {
 }
 
 export async function getCheckoutRuntimeStatus(): Promise<CheckoutRuntimeStatus> {
-  const shippingZones = await getActiveShippingZones();
+  const [shippingZones, storeSettings] = await Promise.all([getActiveShippingZones(), getStoreSettings()]);
+  const promo = await getPromoRuntimeState(storeSettings);
   const enabled = isPaystackConfigured() && shippingZones.length > 0;
   return {
     enabled,
     currencyCode: "NGN",
     shippingZones,
+    storeSettings,
+    promo,
   };
 }
 
