@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ShoppingBag, UserRound } from "lucide-react";
+import { Flame, Grid2X2, Heart, ShieldCheck, ShoppingBag, Sparkles, Truck, UserRound } from "lucide-react";
 import type { Category } from "@/types/category";
 import { useCart } from "@/context/CartContext";
+import { useWishlist } from "@/context/WishlistContext";
 import { Navigation } from "@/components/layout/Navigation";
 import { MobileMenu } from "@/components/layout/MobileMenu";
 import { StoreLogo } from "@/components/layout/Logo";
@@ -13,7 +15,9 @@ import { HeaderSearch } from "@/components/layout/HeaderSearch";
 export function SiteHeader({ categories }: { categories: Category[] }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const pathname = usePathname();
   const { itemCount } = useCart();
+  const { count: wishlistCount } = useWishlist();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -56,24 +60,93 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
 
   return (
     <header className="site-header app-site-header">
+      <div className="retail-topbar">
+        <div className="retail-topbar-inner">
+          <div className="retail-topbar-promises">
+            <span>
+              <ShieldCheck size={13} aria-hidden="true" /> Verified Paystack Checkout
+            </span>
+            <span className="topbar-divider" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              <Truck size={13} aria-hidden="true" /> Statewide Delivery Across Nigeria
+            </span>
+          </div>
+          <nav className="retail-topbar-links" aria-label="Customer service shortcuts">
+            <Link href="/shipping">Shipping</Link>
+            <Link href="/faq">Help & FAQs</Link>
+            <Link href="/account/orders">Track My Orders</Link>
+          </nav>
+        </div>
+      </div>
+
       <div className="header-main app-header-main">
-        <MobileMenu buttonRef={triggerRef} open={menuOpen} onToggle={() => setMenuOpen((open) => !open)} />
-        <StoreLogo />
+        <div className="header-brand-cluster">
+          <MobileMenu buttonRef={triggerRef} open={menuOpen} onToggle={() => setMenuOpen((open) => !open)} />
+          <StoreLogo variant="dark" />
+        </div>
+
         <div className="app-header-search">
           <HeaderSearch />
         </div>
+
         <div className="header-actions app-header-actions">
-          <Link className="header-action-link app-header-me" href="/account" aria-label="Me and my account">
-            <UserRound size={20} strokeWidth={1.8} />
-            <span>Me</span>
+          <Link className="header-action-link app-header-me" href="/account" aria-label="Account">
+            <UserRound size={20} strokeWidth={1.85} />
+            <span>Account</span>
+          </Link>
+          <Link
+            className="header-action-link app-header-wishlist"
+            href="/cart?view=saved"
+            aria-label={`Saved items, ${wishlistCount} saved`}
+          >
+            <Heart size={20} strokeWidth={1.85} />
+            <span>Saved</span>
+            {wishlistCount > 0 && (
+              <b className="bag-count wishlist-count">{wishlistCount > 99 ? "99+" : wishlistCount}</b>
+            )}
           </Link>
           <Link className="bag-link app-header-cart" href="/cart" aria-label={`Cart, ${itemCount} items`}>
-            <ShoppingBag size={21} strokeWidth={1.8} />
+            <ShoppingBag size={20} strokeWidth={1.85} />
             <span>Cart</span>
             {itemCount > 0 && <b className="bag-count">{itemCount > 99 ? "99+" : itemCount}</b>}
           </Link>
         </div>
       </div>
+
+      <div className="retail-category-ribbon-wrap">
+        <nav className="retail-category-ribbon" aria-label="Quick shop categories">
+          <Link href="/shop" className={`ribbon-pill ${pathname === "/shop" ? "is-active" : ""}`}>
+            <Grid2X2 size={14} aria-hidden="true" /> Shop All
+          </Link>
+          <Link
+            href="/offers"
+            className={`ribbon-pill ribbon-pill-deal ${pathname === "/offers" ? "is-active" : ""}`}
+          >
+            <Flame size={14} aria-hidden="true" /> Deals & Offers
+          </Link>
+          <Link
+            href="/new-arrivals"
+            className={`ribbon-pill ${pathname === "/new-arrivals" ? "is-active" : ""}`}
+          >
+            <Sparkles size={14} aria-hidden="true" /> New Arrivals
+          </Link>
+          {categories.slice(0, 9).map((category) => {
+            const href = `/categories/${category.slug}`;
+            const isActive = pathname === href;
+            return (
+              <Link key={category.slug} href={href} className={`ribbon-pill ${isActive ? "is-active" : ""}`}>
+                {category.name}
+              </Link>
+            );
+          })}
+          <Link href="/explore" className={`ribbon-pill ${pathname === "/explore" ? "is-active" : ""}`}>
+            All {categories.length || 14} Departments →
+          </Link>
+        </nav>
+      </div>
+
       <Navigation open={menuOpen} categories={categories} onNavigate={() => setMenuOpen(false)} />
     </header>
   );

@@ -22,7 +22,8 @@ export function MobileMenu({
       aria-controls="navigation-drawer"
       onClick={onToggle}
     >
-      {open ? <X size={21} /> : <Menu size={21} />}
+      {open ? <X size={19} /> : <Menu size={19} />}
+      <span className="menu-toggle-label">All</span>
     </button>
   );
 }

@@ -21,6 +21,7 @@ export function ProductCard({
   const available = productHasStock(product);
   const secondaryImage = product.images[1];
   const primaryImageUrl = product.card_image_url || product.image_url;
+
   return (
     <article className="product-card">
       <Link
@@ -52,20 +53,19 @@ export function ProductCard({
               className="product-image product-image-secondary"
             />
           )}
-          {onSale && discount > 0 && <span className="sale-badge">{discount}% off</span>}
+          <div className="product-badge-stack">
+            {onSale && discount > 0 && <span className="sale-badge">-{discount}%</span>}
+            {!onSale && product.is_new_arrival && <span className="new-badge">New</span>}
+          </div>
           {!available && <span className="stock-badge">Out of stock</span>}
-          <span className="image-arrow">
-            <ArrowUpRight size={17} />
-          </span>
         </div>
       </Link>
       <WishlistButton product={product} compact />
       <div className="product-card-copy">
-        <span className="product-category">
-          {product.category_name}
-          {product.subcategory_name ? ` · ${product.subcategory_name}` : ""}
-        </span>
-        {product.brand && <span className="product-brand">{product.brand}</span>}
+        <div className="product-meta-top">
+          <span className="product-category">{product.subcategory_name || product.category_name}</span>
+          {product.brand && <span className="product-brand">{product.brand}</span>}
+        </div>
         <Link href={`/products/${product.slug}`} className="product-name">
           {product.name}
         </Link>
@@ -76,14 +76,17 @@ export function ProductCard({
           </strong>
           {onSale && <del>{formatPrice(comparePrice, product.currency_code)}</del>}
         </div>
-        {showPurchaseAction &&
-          (product.variants.length ? (
-            <Link href={`/products/${product.slug}`} className="button button-outline product-options-link">
-              Choose options <ArrowUpRight size={14} />
-            </Link>
-          ) : (
-            <AddToCartButton product={product} compact />
-          ))}
+        {showPurchaseAction && (
+          <div className="product-card-cta">
+            {product.variants.length ? (
+              <Link href={`/products/${product.slug}`} className="button button-outline product-options-link">
+                Select options <ArrowUpRight size={14} />
+              </Link>
+            ) : (
+              <AddToCartButton product={product} compact />
+            )}
+          </div>
+        )}
       </div>
     </article>
   );

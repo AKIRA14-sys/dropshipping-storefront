@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   robots: { index: indexingEnabled, follow: indexingEnabled },
 };
 
-export const viewport: Viewport = { themeColor: "#080b12", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const categories = await getCategories();
