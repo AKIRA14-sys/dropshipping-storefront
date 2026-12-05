@@ -12,12 +12,14 @@ export function AddToCartButton({
   selectedVariant = null,
   quantity = 1,
   actionLabel = "Add to bag",
+  onAdded,
 }: {
   product: Product;
   compact?: boolean;
   selectedVariant?: ProductVariant | null;
   quantity?: number;
   actionLabel?: string;
+  onAdded?: () => void;
 }) {
   const { addItem, verification } = useCart();
   const [added, setAdded] = useState(false);
@@ -59,7 +61,22 @@ export function AddToCartButton({
         ? `${product.name} added to your bag.`
         : `${product.name} or the selected option is no longer available. The bag was not updated.`,
     );
-    if (success) window.setTimeout(() => setAdded(false), 1500);
+    if (success) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("storefront:cart-item-added", {
+            detail: {
+              productName: product.name,
+              variantLabel: selectedVariant?.label ?? null,
+              quantity: safeQuantity,
+              imageUrl: product.card_image_url || product.image_url || null,
+            },
+          }),
+        );
+      }
+      onAdded?.();
+      window.setTimeout(() => setAdded(false), 1500);
+    }
     setPending(false);
   }
   return (

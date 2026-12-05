@@ -6,6 +6,7 @@ import { formatPrice } from "@/lib/utils";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
 import { ProductCardImage } from "@/components/products/ProductCardImage";
+import { QuickViewButton } from "@/components/products/QuickViewModal";
 
 export function ProductCard({
   product,
@@ -61,6 +62,7 @@ export function ProductCard({
         </div>
       </Link>
       <WishlistButton product={product} compact />
+      <QuickViewButton product={product} />
       <div className="product-card-copy">
         <div className="product-meta-top">
           <span className="product-category">{product.subcategory_name || product.category_name}</span>

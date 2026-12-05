@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Minus, Plus, ShoppingBag } from "lucide-react";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
+import { DeliveryEstimator } from "@/components/products/DeliveryEstimator";
+import { ShareProductButton } from "@/components/products/ShareProductButton";
 import { useCart } from "@/context/CartContext";
 import type { Product, ProductVariant } from "@/types/product";
 import { formatPrice } from "@/lib/utils";
@@ -198,7 +200,13 @@ export function ProductPurchasePanel({
           </button>
         )}
       </div>
-      <WishlistButton product={product} />
+      <div className="pdp-utility-row">
+        <WishlistButton product={product} />
+        <ShareProductButton productName={product.name} slug={product.slug} />
+      </div>
+      {product.currency_code.toUpperCase() === "NGN" && (
+        <DeliveryEstimator subtotalNgn={selectedPrice * quantity} />
+      )}
       {!checkoutEnabled && (
         <p className="purchase-note" id="checkout-unavailable-note">
           Checkout is not open yet. Your bag can be saved, but the store cannot accept or confirm an order
