@@ -2,23 +2,23 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, House, ShoppingBag, UserRound } from "lucide-react";
+import { Grid2X2, House, ShoppingBag, Store, UserRound } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 
 const destinations = [
   { href: "/", label: "Home", icon: House, matches: (path: string) => path === "/" },
   {
-    href: "/explore",
-    label: "Explore",
-    icon: Compass,
+    href: "/shop",
+    label: "Shop",
+    icon: Store,
     matches: (path: string) =>
-      path === "/explore" ||
-      path === "/shop" ||
-      path === "/search" ||
-      path.startsWith("/categories/") ||
-      path.startsWith("/products/") ||
-      path === "/new-arrivals" ||
-      path === "/offers",
+      path === "/shop" || path === "/search" || path === "/new-arrivals" || path === "/offers",
+  },
+  {
+    href: "/explore",
+    label: "Categories",
+    icon: Grid2X2,
+    matches: (path: string) => path === "/explore" || path.startsWith("/categories/"),
   },
   {
     href: "/cart",
@@ -28,7 +28,7 @@ const destinations = [
   },
   {
     href: "/account",
-    label: "Me",
+    label: "Account",
     icon: UserRound,
     matches: (path: string) =>
       path.startsWith("/account") ||
@@ -58,7 +58,7 @@ export function MobileBottomNav() {
             aria-current={active ? "page" : undefined}
           >
             <span className="bottom-nav-icon-wrap">
-              <Icon size={21} strokeWidth={active ? 2.2 : 1.8} />
+              <Icon size={20} strokeWidth={active ? 2.2 : 1.8} />
               {destination.label === "Cart" && itemCount > 0 && (
                 <span className="bottom-nav-count" aria-hidden="true">
                   {itemCount > 99 ? "99+" : itemCount}

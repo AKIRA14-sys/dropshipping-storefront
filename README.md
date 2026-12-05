@@ -1,6 +1,6 @@
 # NEXTVO — multi-category storefront
 
-NEXTVO is a responsive, app-style shopping storefront built with Next.js, React, TypeScript, Supabase and Vercel. Its visual direction follows the supplied reference: dark glass surfaces, compact product cards, blue-violet accents, a searchable header, a department drawer on desktop/mobile and a four-destination bottom bar on phones.
+NEXTVO is a responsive online retail storefront built with Next.js, React, TypeScript, Supabase and Vercel. Its clean light retail interface combines marketplace merchandising (top assurance bar, instant-typeahead search, horizontal category & deals ribbon, hero bento showcase, trust strip, and 4-column retail footer) with modern brand polish (studio-framed product cards, department drawer, and a five-destination mobile bottom bar).
 
 The catalog starts with 14 departments—Phones & Mobile Devices, Computers & Laptops, Gaming, Electronics, Home Appliances, Fashion & Clothing, Beauty/Skincare/Personal Care, Anime & Collectibles, School & Office Supplies, Sports & Outdoor, Toys/Kids/Baby, Home/Furniture/Living, Automotive Accessories, and Travel & Lifestyle. Department and subcategory records are database-driven; owners can add more departments without changing a closed TypeScript union.
 
