@@ -32,7 +32,7 @@ export default async function HomePage() {
           products={spotlight}
           categories={categories}
           catalogState={catalog.state}
-          spotlightLabel={bestSellers.length ? "POPULAR WITH SHOPPERS · PAID SALES" : "FEATURED BY THE STORE"}
+          spotlightLabel={bestSellers.length ? "BEST SELLERS · CUSTOMERS LOVE THESE" : "FEATURED PICKS"}
         />
       </ScrollReveal>
       <ScrollReveal>
@@ -51,21 +51,21 @@ export default async function HomePage() {
       </ScrollReveal>
       <ScrollReveal>
         <ProductCollectionSection
-          title="Newly listed."
-          eyebrow="NEW ARRIVALS"
+          title="New arrivals"
+          eyebrow="JUST IN"
           products={arrivals}
           href="/new-arrivals"
-          linkLabel="See all new arrivals"
+          linkLabel="Shop all new arrivals"
           variant="carousel"
         />
       </ScrollReveal>
       <ScrollReveal>
         <ProductCollectionSection
-          title="Popular with shoppers."
-          eyebrow="VERIFIED PAID SALES"
+          title="Best sellers"
+          eyebrow="TOP RATED BY ORDERS"
           products={bestSellers}
           href="/shop?sort=popular"
-          linkLabel="See popular finds"
+          linkLabel="View all best sellers"
         />
       </ScrollReveal>
       <ScrollReveal>
