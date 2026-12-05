@@ -2,14 +2,35 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, LockKeyhole, MapPin, ShieldCheck, Truck } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  Gift,
+  Lock,
+  LockKeyhole,
+  MapPin,
+  QrCode,
+  ShieldCheck,
+  Sparkles,
+  Truck,
+  Video,
+} from "lucide-react";
 import { AccountGate } from "@/components/auth/AuthForms";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 import { linePrice } from "@/lib/cart-utils";
 import { calculateShippingQuote, NIGERIA_STATES } from "@/lib/shipping";
+import {
+  calculateOrderPaymentBreakdown,
+  DEFAULT_PROMO_RUNTIME,
+  DEFAULT_STORE_SETTINGS,
+  isPodAvailableForLocation,
+} from "@/lib/store-settings";
 import { formatPrice } from "@/lib/utils";
 import type { CheckoutRuntimeStatus } from "@/types/shipping";
+import type { PaymentPlan } from "@/types/store-settings";
 
 interface SavedAddress {
   id: string;
@@ -30,19 +51,42 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
   const userId = user?.id ?? null;
   const { items, currencySubtotals, verification } = useCart();
 
+  const settings = status.storeSettings ?? DEFAULT_STORE_SETTINGS;
+  const promo = status.promo ?? DEFAULT_PROMO_RUNTIME;
+
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>("new");
   const [recipientName, setRecipientName] = useState("");
   const [phone, setPhone] = useState("");
   const [addressLine1, setAddressLine1] = useState("");
   const [addressLine2, setAddressLine2] = useState("");
-  const [city, setCity] = useState("");
-  const [stateRegion, setStateRegion] = useState("Lagos");
+  const [city, setCity] = useState("Ibadan");
+  const [stateRegion, setStateRegion] = useState("Oyo");
   const [postalCode, setPostalCode] = useState("");
   const [deliveryNote, setDeliveryNote] = useState("");
+  const [paymentPlan, setPaymentPlan] = useState<PaymentPlan>("pay_now");
+  const [requestTestVideo, setRequestTestVideo] = useState(false);
   const [saveAddress, setSaveAddress] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("plan") === "pay_on_delivery") {
+        setPaymentPlan("pay_on_delivery");
+      } else if (params.get("plan") === "pay_now") {
+        setPaymentPlan("pay_now");
+      }
+      const savedState = window.localStorage.getItem("storefront.preferred-state.v1");
+      if (savedState && (NIGERIA_STATES as readonly string[]).includes(savedState)) {
+        setStateRegion(savedState);
+        if (savedState !== "Oyo") setCity("");
+      }
+    } catch {
+      // ignore storage/search errors
+    }
+  }, []);
 
   useEffect(() => {
     if (!status.enabled || !client || !userId) return;
@@ -74,7 +118,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
         setAddressLine1(preferred.address_line_1);
         setAddressLine2(preferred.address_line_2 || "");
         setCity(preferred.city);
-        setStateRegion(preferred.state_region || "Lagos");
+        setStateRegion(preferred.state_region || "Oyo");
         setPostalCode(preferred.postal_code || "");
       } else if (profileRes.data) {
         setRecipientName(profileRes.data.full_name || "");
@@ -87,6 +131,14 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
       cancelled = true;
     };
   }, [status.enabled, client, userId]);
+
+  const podEligible = isPodAvailableForLocation(settings, stateRegion);
+
+  useEffect(() => {
+    if (paymentPlan === "pay_on_delivery" && !podEligible) {
+      setPaymentPlan("pay_now");
+    }
+  }, [paymentPlan, podEligible]);
 
   function applySavedAddress(id: string) {
     setSelectedAddressId(id);
@@ -121,6 +173,31 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
     [status.shippingZones, stateRegion, ngnSubtotal],
   );
 
+  const breakdown = useMemo(
+    () =>
+      calculateOrderPaymentBreakdown({
+        subtotalNgn: ngnSubtotal,
+        baseShippingFeeNgn: shippingQuote?.feeNgn ?? 0,
+        stateRegion,
+        city,
+        address: `${addressLine1} ${addressLine2}`,
+        paymentPlan,
+        settings,
+        promo,
+      }),
+    [
+      ngnSubtotal,
+      shippingQuote?.feeNgn,
+      stateRegion,
+      city,
+      addressLine1,
+      addressLine2,
+      paymentPlan,
+      settings,
+      promo,
+    ],
+  );
+
   if (verification === "checking") {
     return (
       <p className="checkout-status" role="status">
@@ -146,8 +223,8 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
       <div className="checkout-paused">
         <h2>Your bag is empty.</h2>
         <p>Browse the catalog and save products to your bag. No order has been placed.</p>
-        <Link href="/explore" className="button button-dark">
-          Browse the catalog
+        <Link href="/shop" className="button button-dark">
+          Browse the store
         </Link>
       </div>
     );
@@ -160,7 +237,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
           <LockKeyhole size={20} />
         </span>
         <span className="eyebrow">CHECKOUT IS NOT OPEN</span>
-        <h2>Your bag is saved, but orders aren't being accepted yet.</h2>
+        <h2>Your bag is saved, but orders aren&apos;t being accepted yet.</h2>
         <p>
           No delivery details are collected, no order is created, and no payment is taken. Checkout opens
           automatically once Paystack credentials and active shipping zones are configured.
@@ -182,9 +259,6 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
               <strong>{formatPrice(total.amount, total.currencyCode)}</strong>
             </div>
           ))}
-          {currencySubtotals.length > 1 && (
-            <p className="summary-currency-note">No exchange conversion is applied.</p>
-          )}
         </div>
         <div className="checkout-actions">
           <Link href="/cart" className="button button-outline">
@@ -231,6 +305,8 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
             countryCode: "NG",
             deliveryNote,
           },
+          paymentPlan: podEligible ? paymentPlan : "pay_now",
+          requestTestVideo,
           items: items.map((line) => ({
             productId: line.product.id,
             variantId: line.variantId,
@@ -258,13 +334,15 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
     }
   }
 
-  const orderTotalNgn = ngnSubtotal + (shippingQuote?.feeNgn ?? 0);
   const freeThreshold = shippingQuote?.freeShippingThresholdNgn ?? null;
   const freeProgressPercent =
     freeThreshold && freeThreshold > 0 ? Math.min(100, Math.round((ngnSubtotal / freeThreshold) * 100)) : 0;
+  const currentCommitmentHint = breakdown.isIbadan
+    ? settings.commitmentFeeIbadanNgn
+    : settings.commitmentFeeOutsideNgn;
 
   return (
-    <AccountGate returnTo="/checkout">
+    <AccountGate returnTo={`/checkout?plan=${paymentPlan}`}>
       {nonNgnItems.length > 0 ? (
         <div className="checkout-paused" role="alert">
           <h2>NGN checkout only</h2>
@@ -279,11 +357,29 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
       ) : (
         <form className="checkout-active-grid" onSubmit={handleCheckoutSubmit}>
           <div className="checkout-delivery-panel account-panel">
+            {promo.active && promo.remainingSpots > 0 && (
+              <div className="checkout-first20-callout" role="status">
+                <Sparkles size={16} aria-hidden="true" />
+                <div>
+                  <strong>
+                    First {promo.limit} Orders Offer Active ({promo.remainingSpots} left)!
+                  </strong>
+                  <p>
+                    {promo.freeIbadanDelivery ? "Free delivery inside Ibadan" : "Priority Ibadan dispatch"}
+                    {promo.giftLabel ? ` + ${promo.giftLabel}` : ""}.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="account-panel-heading">
               <h2>
-                <MapPin size={18} /> Delivery details (Nigeria)
+                <MapPin size={18} /> 1. Where should NEXTVO deliver?
               </h2>
-              <p>Select a saved address or enter where your order should be delivered.</p>
+              <p>
+                <strong>Ibadan:</strong> {settings.ibadanSameDayNote} · <strong>Outside Ibadan:</strong>{" "}
+                {settings.outsideIbadanDeliveryNote}
+              </p>
             </div>
 
             {savedAddresses.length > 0 && (
@@ -318,7 +414,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                 />
               </label>
               <label className="form-field">
-                <span>Phone number</span>
+                <span>Phone / WhatsApp number</span>
                 <input
                   type="tel"
                   autoComplete="tel"
@@ -326,25 +422,26 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                   onChange={(event) => setPhone(event.target.value)}
                   minLength={5}
                   maxLength={30}
-                  placeholder="e.g. 0803 000 0000"
+                  placeholder="e.g. 0807 923 9097"
                   required
                   disabled={submitting}
                 />
               </label>
               <label className="form-field address-wide">
-                <span>Street address & landmark</span>
+                <span>Street address & popular landmark</span>
                 <input
                   autoComplete="address-line1"
                   value={addressLine1}
                   onChange={(event) => setAddressLine1(event.target.value)}
                   minLength={5}
                   maxLength={250}
+                  placeholder="House number, street, and nearest bus-stop or landmark"
                   required
                   disabled={submitting}
                 />
               </label>
               <label className="form-field address-wide">
-                <span>Apartment, suite or bus-stop (optional)</span>
+                <span>Apartment, hostel or junction (optional)</span>
                 <input
                   autoComplete="address-line2"
                   value={addressLine2}
@@ -354,13 +451,14 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                 />
               </label>
               <label className="form-field">
-                <span>City / town</span>
+                <span>City / Area</span>
                 <input
                   autoComplete="address-level2"
                   value={city}
                   onChange={(event) => setCity(event.target.value)}
                   minLength={1}
                   maxLength={100}
+                  placeholder="e.g. Bodija, Ibadan or Lekki"
                   required
                   disabled={submitting}
                 />
@@ -400,7 +498,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                   value={deliveryNote}
                   onChange={(event) => setDeliveryNote(event.target.value)}
                   maxLength={500}
-                  placeholder="Gate code or preferred call instructions"
+                  placeholder="Gate code or preferred call time"
                   disabled={submitting}
                 />
               </label>
@@ -416,12 +514,117 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                 </label>
               )}
             </div>
+
+            {/* Payment Option Selector: Pay Now vs Pay on Delivery */}
+            <div className="checkout-payment-section">
+              <h3>
+                <Lock size={17} aria-hidden="true" /> 2. Choose how you want to pay
+              </h3>
+
+              <div className="payment-plan-grid">
+                <label className={`payment-plan-card ${paymentPlan === "pay_now" ? "is-selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="paymentPlan"
+                    value="pay_now"
+                    checked={paymentPlan === "pay_now"}
+                    onChange={() => setPaymentPlan("pay_now")}
+                    disabled={submitting}
+                  />
+                  <div className="payment-plan-body">
+                    <div className="payment-plan-top">
+                      <strong>Pay Full Amount Now</strong>
+                      <span className="payment-plan-tag">Fastest · Nationwide</span>
+                    </div>
+                    <p>
+                      Pay <strong>{formatPrice(breakdown.totalOrderNgn, "NGN")}</strong> safely now via ATM
+                      Card, Paystack One-Time Transfer, or USSD. Nothing left to pay when rider arrives.
+                    </p>
+                  </div>
+                </label>
+
+                {settings.podEnabled && (
+                  <label
+                    className={`payment-plan-card ${paymentPlan === "pay_on_delivery" ? "is-selected" : ""} ${!podEligible ? "is-disabled" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="paymentPlan"
+                      value="pay_on_delivery"
+                      checked={paymentPlan === "pay_on_delivery"}
+                      disabled={!podEligible || submitting}
+                      onChange={() => setPaymentPlan("pay_on_delivery")}
+                    />
+                    <div className="payment-plan-body">
+                      <div className="payment-plan-top">
+                        <strong>
+                          <QrCode size={15} aria-hidden="true" /> Pay on Delivery
+                        </strong>
+                        <span className="payment-plan-tag is-pod">
+                          {settings.podCoverage === "ibadan_only" ? "Ibadan / Oyo" : "Available"}
+                        </span>
+                      </div>
+                      {podEligible ? (
+                        <>
+                          <p>
+                            Pay just{" "}
+                            <strong>{formatPrice(currentCommitmentHint, "NGN")} commitment fee</strong> now to
+                            confirm your order (this is <strong>NOT</strong> an extra charge—it is subtracted
+                            from your total!). Pay the remaining{" "}
+                            <strong>
+                              {formatPrice(
+                                Math.max(0, breakdown.totalOrderNgn - currentCommitmentHint),
+                                "NGN",
+                              )}
+                            </strong>{" "}
+                            when our rider brings your item via QR code or cash.
+                          </p>
+                          {settings.inspectBeforeBalanceEnabled && (
+                            <span className="pod-inspect-pill">
+                              <Eye size={13} aria-hidden="true" /> Check your package with our rider before
+                              scanning QR to pay balance
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <p>
+                          Pay on Delivery with our local rider is available in{" "}
+                          <strong>Ibadan / Oyo State</strong>. For {stateRegion}, please use{" "}
+                          <strong>Pay Full Amount Now</strong> (2–3 day nationwide delivery).
+                        </p>
+                      )}
+                    </div>
+                  </label>
+                )}
+              </div>
+
+              {settings.preDispatchVideoEnabled && (
+                <label className="checkout-video-proof">
+                  <input
+                    type="checkbox"
+                    checked={requestTestVideo}
+                    onChange={(event) => setRequestTestVideo(event.target.checked)}
+                    disabled={submitting}
+                  />
+                  <div>
+                    <strong>
+                      <Video size={15} aria-hidden="true" /> Send me a &ldquo;Tested Before Dispatch&rdquo;
+                      WhatsApp video (Free)
+                    </strong>
+                    <span>
+                      {settings.ownerName}&apos;s team will send a quick video of your exact item tested and
+                      packed with your name before dispatch.
+                    </span>
+                  </div>
+                </label>
+              )}
+            </div>
           </div>
 
           <aside className="order-summary checkout-summary-card">
             <h2>Order summary</h2>
 
-            {freeThreshold !== null && (
+            {freeThreshold !== null && !breakdown.promoFreeDeliveryApplied && (
               <div className="free-shipping-banner" role="status">
                 {shippingQuote?.isFreeShipping ? (
                   <p className="free-shipping-unlocked">
@@ -458,33 +661,61 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
 
             <div className="summary-line">
               <span>
-                Delivery ({stateRegion})
+                Delivery fee ({city ? `${city}, ` : ""}
+                {stateRegion})
                 {shippingQuote?.estimatedWindowLabel ? (
                   <small className="shipping-eta">
-                    <Truck size={13} /> {shippingQuote.zone.name} · {shippingQuote.estimatedWindowLabel}
+                    <Truck size={13} />{" "}
+                    {breakdown.isIbadan
+                      ? "Same-day (before 12pm) / Next-day"
+                      : shippingQuote.estimatedWindowLabel}
                   </small>
                 ) : null}
               </span>
               <span>
                 {!shippingQuote
                   ? "Unavailable"
-                  : shippingQuote.isFreeShipping || shippingQuote.feeNgn === 0
-                    ? "Free"
-                    : formatPrice(shippingQuote.feeNgn, "NGN")}
+                  : breakdown.promoFreeDeliveryApplied
+                    ? "FREE (First 20 Offer!)"
+                    : breakdown.shippingFeeNgn === 0
+                      ? "Free"
+                      : formatPrice(breakdown.shippingFeeNgn, "NGN")}
               </span>
             </div>
 
+            {breakdown.promoGiftLabel && (
+              <div className="summary-line is-gift-line">
+                <span>
+                  <Gift size={14} aria-hidden="true" /> Bonus Gift ({promo.limit}-Order Offer)
+                </span>
+                <span>{breakdown.promoGiftLabel} (₦0)</span>
+              </div>
+            )}
+
             {!shippingQuote && (
               <p className="form-error" role="alert">
-                Delivery to {stateRegion} is not yet configured. Please choose another state or contact
-                support.
+                Delivery to {stateRegion} is not yet configured. Please choose another state or contact NEXTVO
+                on WhatsApp ({settings.whatsappNumber}).
               </p>
             )}
 
             <div className="summary-line checkout-grand-total">
-              <strong>Total to pay</strong>
-              <strong>{formatPrice(orderTotalNgn, "NGN")}</strong>
+              <strong>Total Order + Delivery</strong>
+              <strong>{formatPrice(breakdown.totalOrderNgn, "NGN")}</strong>
             </div>
+
+            {paymentPlan === "pay_on_delivery" && podEligible && (
+              <div className="pod-breakdown-box">
+                <div className="pod-breakdown-row is-now">
+                  <span>Pay Now (Commitment Fee)</span>
+                  <strong>{formatPrice(breakdown.payableNowNgn, "NGN")}</strong>
+                </div>
+                <div className="pod-breakdown-row">
+                  <span>Balance Left on Delivery (Rider QR)</span>
+                  <strong>{formatPrice(breakdown.balanceDueOnDeliveryNgn, "NGN")}</strong>
+                </div>
+              </div>
+            )}
 
             {error && (
               <p className="form-error" role="alert">
@@ -498,18 +729,28 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
               disabled={submitting || !shippingQuote}
             >
               {submitting ? (
-                "Redirecting to Paystack…"
+                "Opening Official NEXTVO Paystack…"
+              ) : paymentPlan === "pay_on_delivery" && podEligible ? (
+                <>
+                  Pay {formatPrice(breakdown.payableNowNgn, "NGN")} Commitment Fee <ArrowRight size={16} />
+                </>
               ) : (
                 <>
-                  Pay {formatPrice(orderTotalNgn, "NGN")} with Paystack <ArrowRight size={16} />
+                  Pay {formatPrice(breakdown.payableNowNgn, "NGN")} Now <ArrowRight size={16} />
                 </>
               )}
             </button>
 
-            <p className="summary-note">
-              <ShieldCheck size={14} /> Card, Bank Transfer, and USSD payments are processed securely by
-              Paystack. Your order is marked paid only after server-side verification.
-            </p>
+            <div className="paystack-privacy-box">
+              <strong>
+                <ShieldCheck size={15} aria-hidden="true" /> Safe Paystack Checkout (NEXTVO)
+              </strong>
+              <p>
+                Pay with ATM Card, Bank Transfer (Paystack gives a temporary one-time account showing{" "}
+                <strong>NEXTVO</strong>), or USSD. Your bank & card details stay private—never exposed to
+                anyone.
+              </p>
+            </div>
           </aside>
         </form>
       )}

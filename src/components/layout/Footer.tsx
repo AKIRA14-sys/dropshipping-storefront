@@ -1,9 +1,16 @@
 import Link from "next/link";
-import { ArrowUpRight, CreditCard, Mail, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, CreditCard, Mail, MapPin, MessageCircle, QrCode, ShieldCheck } from "lucide-react";
 import { StoreLogo } from "@/components/layout/Logo";
 import { socialLinks, storeName, supportEmail } from "@/config/store";
+import { DEFAULT_STORE_SETTINGS, formatWhatsAppHref } from "@/lib/store-settings";
+import type { StoreSettings } from "@/types/store-settings";
 
-export function SiteFooter() {
+export function SiteFooter({ settings = DEFAULT_STORE_SETTINGS }: { settings?: StoreSettings }) {
+  const whatsappHref = formatWhatsAppHref(
+    settings.whatsappNumber,
+    "Hello NEXTVO, I have a question about your store.",
+  );
+
   return (
     <footer className="site-footer app-footer retail-footer">
       <div className="app-footer-inner retail-footer-inner">
@@ -11,9 +18,18 @@ export function SiteFooter() {
           <div className="app-footer-brand retail-footer-brand-col">
             <StoreLogo variant="dark" />
             <p>
-              Your everyday online store for tech, fashion, home appliances, beauty and lifestyle essentials
-              across Nigeria.
+              General Nigerian online store run by <strong>{settings.ownerName}</strong> from{" "}
+              <strong>{settings.storeLocation}</strong>. Clear Naira prices, fast Ibadan dispatch &amp;
+              nationwide delivery.
             </p>
+            <a className="footer-contact" href={whatsappHref} target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={14} aria-hidden="true" />
+              WhatsApp: {settings.whatsappNumber}
+            </a>
+            <span className="footer-contact">
+              <MapPin size={14} aria-hidden="true" />
+              {settings.storeLocation}
+            </span>
             {supportEmail && (
               <a className="footer-contact" href={`mailto:${supportEmail}`}>
                 <Mail size={14} />
@@ -36,34 +52,39 @@ export function SiteFooter() {
             <Link href="/shop">All Products</Link>
             <Link href="/explore">All Departments</Link>
             <Link href="/new-arrivals">New Arrivals</Link>
-            <Link href="/offers">Deals & Offers</Link>
+            <Link href="/offers">Deals &amp; Offers</Link>
           </nav>
 
-          <nav className="retail-footer-col" aria-label="My Account">
-            <h3>My Account</h3>
+          <nav className="retail-footer-col" aria-label="Orders & Account">
+            <h3>Orders &amp; Account</h3>
+            <Link href="/track">Track My Order</Link>
             <Link href="/account">Account Overview</Link>
-            <Link href="/account/orders">Order History</Link>
-            <Link href="/cart">Shopping Cart</Link>
-            <Link href="/cart?view=saved">Saved Wishlist</Link>
+            <Link href="/account/orders">Order History &amp; Receipts</Link>
+            <Link href="/cart">Shopping Bag</Link>
             <Link href="/account/addresses">Delivery Addresses</Link>
           </nav>
 
           <nav className="retail-footer-col" aria-label="Customer Care">
             <h3>Customer Care</h3>
-            <Link href="/shipping">Shipping & Delivery</Link>
-            <Link href="/returns">Returns & Refunds</Link>
-            <Link href="/faq">Help & FAQs</Link>
+            <Link href="/shipping">Ibadan &amp; Nationwide Delivery</Link>
+            <Link href="/returns">
+              {settings.returnWindowDaysMin}–{settings.returnWindowDaysMax} Days Return Policy
+            </Link>
+            <Link href="/about">About NEXTVO ({settings.ownerName})</Link>
+            <Link href="/faq">Help &amp; FAQs</Link>
             <Link href="/contact">Contact Us</Link>
-            <Link href="/policies">Store Policies</Link>
           </nav>
         </div>
 
         <div className="retail-footer-payments">
           <span className="payment-pill">
-            <ShieldCheck size={14} /> Paystack Verified
+            <ShieldCheck size={14} /> Paystack Secured
           </span>
           <span className="payment-pill">
-            <CreditCard size={14} /> Debit & Credit Cards
+            <QrCode size={14} /> Pay on Delivery (Ibadan QR)
+          </span>
+          <span className="payment-pill">
+            <CreditCard size={14} /> ATM Card
           </span>
           <span className="payment-pill">Bank Transfer</span>
           <span className="payment-pill">USSD</span>
@@ -71,7 +92,8 @@ export function SiteFooter() {
 
         <div className="app-footer-bottom retail-footer-bottom">
           <span>
-            © {new Date().getFullYear()} {storeName}. All rights reserved.
+            © {new Date().getFullYear()} {storeName} · Operated by {settings.ownerName} (
+            {settings.storeLocation}).
           </span>
           <div className="retail-footer-legal">
             <Link href="/privacy">Privacy Policy</Link>

@@ -7,26 +7,36 @@ import {
   getNewArrivals,
   getPromotions,
 } from "@/lib/products";
+import { getPromoRuntimeState, getStoreReviews, getStoreSettings } from "@/lib/store-settings-server";
 import { Hero } from "@/components/home/Hero";
+import { FirstOrdersBanner } from "@/components/home/FirstOrdersBanner";
 import { Categories } from "@/components/home/Categories";
 import { FeaturedProducts } from "@/components/home/FeaturedProducts";
 import { ProductCollectionSection } from "@/components/home/ProductCollectionSection";
 import { Promotions } from "@/components/home/Promotions";
 import { DepartmentSpotlight } from "@/components/home/DepartmentSpotlight";
+import { IbadanTrustSection } from "@/components/home/IbadanTrustSection";
+import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
 import { ScrollReveal } from "@/components/layout/ScrollReveal";
 
 export default async function HomePage() {
-  const [catalog, categories, promotions, featured, bestSellers, arrivals] = await Promise.all([
-    getCatalog(),
-    getCategories(),
-    getPromotions(),
-    getFeaturedProducts(12),
-    getBestSellers(12),
-    getNewArrivals(8),
-  ]);
+  const [catalog, categories, promotions, featured, bestSellers, arrivals, storeSettings, reviews] =
+    await Promise.all([
+      getCatalog(),
+      getCategories(),
+      getPromotions(),
+      getFeaturedProducts(12),
+      getBestSellers(12),
+      getNewArrivals(8),
+      getStoreSettings(),
+      getStoreReviews(),
+    ]);
+  const promo = await getPromoRuntimeState(storeSettings);
   const spotlight = uniqueDepartmentSpotlight(bestSellers, featured, 8);
+
   return (
     <div className="nextvo-home">
+      <FirstOrdersBanner promo={promo} />
       <ScrollReveal>
         <Hero
           products={spotlight}
@@ -70,6 +80,12 @@ export default async function HomePage() {
       </ScrollReveal>
       <ScrollReveal>
         <DepartmentSpotlight categories={categories} products={catalog.products} />
+      </ScrollReveal>
+      <ScrollReveal>
+        <IbadanTrustSection settings={storeSettings} />
+      </ScrollReveal>
+      <ScrollReveal>
+        <HonestReviewsSection reviews={reviews} promo={promo} />
       </ScrollReveal>
     </div>
   );

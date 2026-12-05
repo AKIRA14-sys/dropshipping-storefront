@@ -1,3 +1,5 @@
+import type { PromoRuntimeState, StoreSettings } from "@/types/store-settings";
+
 export interface ShippingZone {
   id: string;
   slug: string;
@@ -26,4 +28,6 @@ export interface CheckoutRuntimeStatus {
   enabled: boolean;
   currencyCode: "NGN";
   shippingZones: ShippingZone[];
+  storeSettings?: StoreSettings;
+  promo?: PromoRuntimeState;
 }

@@ -5,6 +5,38 @@ import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/
 export const runtime = "nodejs";
 const REFERENCE_PATTERN = /^[a-zA-Z0-9_-]{6,100}$/;
 
+function formatVerifiedOrderResponse(row: Record<string, unknown>, fallbackPaidNgn?: number) {
+  const paymentStatus = String(row.payment_status || "paid");
+  const totalAmountNgn = Number(row.total_amount_ngn ?? 0);
+  const paymentPlan = row.payment_plan === "pay_on_delivery" ? "pay_on_delivery" : "pay_now";
+  const commitmentFeeNgn = Number(row.commitment_fee_ngn ?? 0);
+  const amountPaidNgn =
+    row.amount_paid_ngn !== undefined && row.amount_paid_ngn !== null
+      ? Number(row.amount_paid_ngn)
+      : (fallbackPaidNgn ?? totalAmountNgn);
+  const balanceDueNgn =
+    row.balance_due_ngn !== undefined && row.balance_due_ngn !== null ? Number(row.balance_due_ngn) : 0;
+
+  return {
+    status: paymentStatus === "commitment_paid" || paymentStatus === "paid" ? "paid" : paymentStatus,
+    paymentStatus,
+    paymentPlan,
+    orderId: String(row.id),
+    trackingCode: String(row.tracking_code || ""),
+    totalAmountNgn,
+    commitmentFeeNgn,
+    amountPaidNgn,
+    balanceDueNgn,
+    balancePaymentToken: typeof row.balance_payment_token === "string" ? row.balance_payment_token : null,
+    deliveryPin: typeof row.delivery_pin === "string" ? row.delivery_pin : "",
+    requestTestVideo: Boolean(row.request_test_video),
+    promoGiftLabel: typeof row.promo_gift_label === "string" ? row.promo_gift_label : "",
+    deliveryState: typeof row.delivery_state === "string" ? row.delivery_state : "",
+    deliveryCity: typeof row.delivery_city === "string" ? row.delivery_city : "",
+    currencyCode: String(row.currency_code || "NGN"),
+  };
+}
+
 export async function POST(request: Request) {
   const noStoreHeaders = { "Cache-Control": "private, no-store" };
 
@@ -51,7 +83,7 @@ export async function POST(request: Request) {
 
   const { data: orderRow, error: orderError } = await admin
     .from("orders")
-    .select("id,tracking_code,status,payment_status,total_amount_ngn,currency_code")
+    .select("*")
     .eq("payment_reference", reference)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -63,17 +95,9 @@ export async function POST(request: Request) {
     );
   }
 
-  if (orderRow.payment_status === "paid") {
-    return NextResponse.json(
-      {
-        status: "paid",
-        orderId: orderRow.id,
-        trackingCode: orderRow.tracking_code,
-        totalAmountNgn: Number(orderRow.total_amount_ngn),
-        currencyCode: String(orderRow.currency_code || "NGN"),
-      },
-      { headers: noStoreHeaders },
-    );
+  const typedRow = orderRow as Record<string, unknown>;
+  if (typedRow.payment_status === "paid" || typedRow.payment_status === "commitment_paid") {
+    return NextResponse.json(formatVerifiedOrderResponse(typedRow), { headers: noStoreHeaders });
   }
 
   try {
@@ -93,22 +117,28 @@ export async function POST(request: Request) {
         );
       }
 
-      if ((finalized as { stock_shortfall?: boolean }).stock_shortfall) {
-        console.warn("Stock shortfall detected while finalizing paid order", orderRow.id);
+      const finalizedObj = finalized as {
+        stock_shortfall?: boolean;
+        payment_status?: string;
+        amount_paid_ngn?: number;
+        balance_due_ngn?: number;
+      };
+      if (finalizedObj.stock_shortfall) {
+        console.warn("Stock shortfall detected while finalizing paid order", typedRow.id);
       }
 
       await admin.from("cart_items").delete().eq("user_id", user.id);
 
-      return NextResponse.json(
-        {
-          status: "paid",
-          orderId: orderRow.id,
-          trackingCode: orderRow.tracking_code,
-          totalAmountNgn: Number(orderRow.total_amount_ngn),
-          currencyCode: String(orderRow.currency_code || "NGN"),
-        },
-        { headers: noStoreHeaders },
-      );
+      const mergedRow: Record<string, unknown> = {
+        ...typedRow,
+        payment_status: finalizedObj.payment_status ?? "paid",
+        amount_paid_ngn: finalizedObj.amount_paid_ngn ?? verified.amountKobo / 100,
+        balance_due_ngn: finalizedObj.balance_due_ngn ?? typedRow.balance_due_ngn ?? 0,
+      };
+
+      return NextResponse.json(formatVerifiedOrderResponse(mergedRow, verified.amountKobo / 100), {
+        headers: noStoreHeaders,
+      });
     }
 
     if (verified.status === "failed" || verified.status === "abandoned") {
@@ -116,10 +146,10 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           status: verified.status,
-          orderId: orderRow.id,
-          trackingCode: orderRow.tracking_code,
-          totalAmountNgn: Number(orderRow.total_amount_ngn),
-          currencyCode: String(orderRow.currency_code || "NGN"),
+          orderId: typedRow.id,
+          trackingCode: typedRow.tracking_code,
+          totalAmountNgn: Number(typedRow.total_amount_ngn),
+          currencyCode: String(typedRow.currency_code || "NGN"),
         },
         { headers: noStoreHeaders },
       );
@@ -128,10 +158,10 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         status: "pending",
-        orderId: orderRow.id,
-        trackingCode: orderRow.tracking_code,
-        totalAmountNgn: Number(orderRow.total_amount_ngn),
-        currencyCode: String(orderRow.currency_code || "NGN"),
+        orderId: typedRow.id,
+        trackingCode: typedRow.tracking_code,
+        totalAmountNgn: Number(typedRow.total_amount_ngn),
+        currencyCode: String(typedRow.currency_code || "NGN"),
       },
       { headers: noStoreHeaders },
     );

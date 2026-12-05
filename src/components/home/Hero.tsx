@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, BadgeCheck, Flame, Layers, ShieldCheck, Sparkles, Truck } from "lucide-react";
+import { ArrowRight, Flame, QrCode, RotateCcw, ShieldCheck, Sparkles, Truck } from "lucide-react";
 import type { Category } from "@/types/category";
 import type { Product } from "@/types/product";
 import type { CatalogState } from "@/lib/products";
@@ -29,20 +29,19 @@ export function Hero({
         <div className="retail-hero-main">
           <div className="retail-hero-copy">
             <span className="retail-badge-pill">
-              <Sparkles size={13} aria-hidden="true" /> NEXTVO ONLINE STORE · {categories.length || 14}{" "}
-              DEPARTMENTS
+              <Sparkles size={13} aria-hidden="true" /> NEXTVO IBADAN &amp; NATIONWIDE GENERAL STORE
             </span>
-            <h1 id="home-hero-title">Tech, fashion, home & everyday essentials — all in one store.</h1>
+            <h1 id="home-hero-title">Phone accessories, smartwatches, power banks, home items &amp; more.</h1>
             <p>
-              Shop curated departments with transparent NGN pricing, statewide delivery rates calculated at
-              checkout, and verified Paystack payment protection.
+              Clear prices in Naira (₦), same-day Ibadan delivery when you order before 12pm, 2–3 days outside
+              Ibadan, and your choice of <strong>Pay Now</strong> or <strong>Pay on Delivery</strong>.
             </p>
             <div className="home-hero-actions">
               <Link className="button button-dark retail-cta-primary" href="/shop">
                 Shop All Products <ArrowRight size={16} />
               </Link>
-              <Link className="button button-outline retail-cta-secondary" href="/explore">
-                Browse Categories
+              <Link className="button button-outline retail-cta-secondary" href="/track">
+                Track My Order
               </Link>
             </div>
             {categories.length > 0 && (
@@ -76,10 +75,10 @@ export function Hero({
           <Link href="/offers" className="retail-side-promo retail-side-promo-deals">
             <div>
               <span className="retail-promo-kicker">
-                <Flame size={13} aria-hidden="true" /> DEALS & MARKDOWNS
+                <Flame size={13} aria-hidden="true" /> DEALS &amp; MARKDOWNS
               </span>
-              <h2>Save on verified store offers</h2>
-              <p>Shop current markdowns with side-by-side original and sale prices.</p>
+              <h2>Save on verified Naira deals</h2>
+              <p>Shop current markdowns with clear old price crossed out and fast delivery.</p>
             </div>
             <span className="retail-promo-cta">
               Shop Deals <ArrowRight size={15} />
@@ -89,10 +88,10 @@ export function Hero({
           <Link href="/new-arrivals" className="retail-side-promo retail-side-promo-new">
             <div>
               <span className="retail-promo-kicker">
-                <Sparkles size={13} aria-hidden="true" /> JUST DROPPED
+                <Sparkles size={13} aria-hidden="true" /> JUST IN IBADAN
               </span>
               <h2>Explore new arrivals</h2>
-              <p>Fresh additions across electronics, fashion, beauty, gaming & home living.</p>
+              <p>Chargers, earphones, smartwatches, gadgets, fashion &amp; everyday home essentials.</p>
             </div>
             <span className="retail-promo-cta">
               See What’s New <ArrowRight size={15} />
@@ -104,11 +103,11 @@ export function Hero({
       <div className="retail-trust-strip" aria-label="Shopping highlights">
         <div className="retail-trust-item">
           <span className="retail-trust-icon">
-            <ShieldCheck size={20} />
+            <QrCode size={20} />
           </span>
           <div>
-            <strong>Secure Paystack Checkout</strong>
-            <span>Pay with Card, Bank Transfer or USSD</span>
+            <strong>Pay Now or Pay on Delivery</strong>
+            <span>Ibadan / Oyo POD with Paystack QR</span>
           </div>
         </div>
         <div className="retail-trust-item">
@@ -116,26 +115,26 @@ export function Hero({
             <Truck size={20} />
           </span>
           <div>
-            <strong>Nationwide Delivery</strong>
-            <span>Instant state-by-state shipping quotes</span>
+            <strong>Same-Day Ibadan Dispatch</strong>
+            <span>Before 12pm = Today · Outside = 2–3 days</span>
           </div>
         </div>
         <div className="retail-trust-item">
           <span className="retail-trust-icon">
-            <Layers size={20} />
+            <ShieldCheck size={20} />
           </span>
           <div>
-            <strong>{categories.length || 14} Curated Departments</strong>
-            <span>Phones, laptops, fashion, appliances & more</span>
+            <strong>Paystack Protected</strong>
+            <span>Card, Transfer or USSD · Safe &amp; private</span>
           </div>
         </div>
         <div className="retail-trust-item">
           <span className="retail-trust-icon">
-            <BadgeCheck size={20} />
+            <RotateCcw size={20} />
           </span>
           <div>
-            <strong>Protected Buyer Account</strong>
-            <span>Saved addresses, wishlist & order tracking</span>
+            <strong>3–5 Days Easy Return</strong>
+            <span>Faulty item? Fast WhatsApp replacement</span>
           </div>
         </div>
       </div>
@@ -144,12 +143,12 @@ export function Hero({
         <div className="home-spotlight-heading">
           <div>
             <span className="eyebrow">{products.length ? spotlightLabel : "FEATURED SHOWCASE"}</span>
-            <h2>{products.length ? "Trending right now" : "Featured store picks"}</h2>
+            <h2>{products.length ? "Popular picks right now" : "Featured store picks"}</h2>
           </div>
           <div className="spotlight-heading-actions">
             {products.length > 0 && (
               <span className="spotlight-live-indicator">
-                <i /> In stock & ready
+                <i /> Ready for dispatch
               </span>
             )}
             <Link href="/shop" className="text-link">

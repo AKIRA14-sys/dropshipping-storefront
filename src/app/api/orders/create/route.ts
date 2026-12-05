@@ -19,6 +19,8 @@ interface CreateOrderBody {
     countryCode?: unknown;
     deliveryNote?: unknown;
   };
+  paymentPlan?: unknown;
+  requestTestVideo?: unknown;
   items?: unknown;
   saveAddress?: unknown;
   addressLabel?: unknown;
@@ -28,9 +30,17 @@ interface CreatedOrderRpcResult {
   order_id: string;
   tracking_code: string;
   payment_reference: string;
+  payment_plan?: "pay_now" | "pay_on_delivery";
   subtotal_amount_ngn: number;
   shipping_fee_ngn: number;
   total_amount_ngn: number;
+  commitment_fee_ngn?: number;
+  payable_now_ngn?: number;
+  balance_due_ngn?: number;
+  balance_payment_token?: string | null;
+  delivery_pin?: string;
+  promo_free_delivery_applied?: boolean;
+  promo_gift_label?: string;
   currency_code: string;
   shipping_zone_name: string;
 }
@@ -124,6 +134,9 @@ export async function POST(request: Request) {
     normalizedItems.push({ product_id: productId, variant_id: variantId, quantity });
   }
 
+  const paymentPlan = body.paymentPlan === "pay_on_delivery" ? "pay_on_delivery" : "pay_now";
+  const requestTestVideo = body.requestTestVideo === true;
+
   const deliveryInput = body.delivery ?? {};
   const deliveryPayload = {
     recipientName: typeof deliveryInput.recipientName === "string" ? deliveryInput.recipientName.trim() : "",
@@ -136,6 +149,8 @@ export async function POST(request: Request) {
     countryCode:
       typeof deliveryInput.countryCode === "string" ? deliveryInput.countryCode.trim().toUpperCase() : "NG",
     deliveryNote: typeof deliveryInput.deliveryNote === "string" ? deliveryInput.deliveryNote.trim() : "",
+    paymentPlan,
+    requestTestVideo,
   };
 
   const { data: rpcData, error: rpcError } = await admin.rpc("create_checkout_order", {
@@ -155,11 +170,25 @@ export async function POST(request: Request) {
   }
 
   const created = rpcData as CreatedOrderRpcResult;
-  const amountKobo = nairaToKobo(Number(created.total_amount_ngn));
+
+  // Safety guard: never charge full price if user picked Pay on Delivery before SQL migration 010 is applied
+  if (paymentPlan === "pay_on_delivery" && created.payment_plan !== "pay_on_delivery") {
+    await admin.rpc("mark_failed_paystack_order", { p_payment_reference: created.payment_reference });
+    return NextResponse.json(
+      {
+        error:
+          "Pay on Delivery commitment-fee setup requires running database migration 010 in Supabase first. Please use Pay Now or apply migration 010.",
+      },
+      { status: 503, headers: noStoreHeaders },
+    );
+  }
+
+  const payableNowNgn = Number(created.payable_now_ngn ?? created.total_amount_ngn);
+  const amountKobo = nairaToKobo(payableNowNgn);
   if (amountKobo < 100) {
     await admin.rpc("mark_failed_paystack_order", { p_payment_reference: created.payment_reference });
     return NextResponse.json(
-      { error: "Order total must be at least ₦1.00 to process payment." },
+      { error: "Payable amount must be at least ₦1.00 to process payment." },
       { status: 400, headers: noStoreHeaders },
     );
   }
@@ -195,6 +224,7 @@ export async function POST(request: Request) {
         order_id: created.order_id,
         tracking_code: created.tracking_code,
         user_id: user.id,
+        payment_plan: created.payment_plan ?? "pay_now",
       },
     });
 
@@ -209,9 +239,12 @@ export async function POST(request: Request) {
         reference: initialized.reference,
         orderId: created.order_id,
         trackingCode: created.tracking_code,
+        paymentPlan: created.payment_plan ?? "pay_now",
         subtotalAmountNgn: Number(created.subtotal_amount_ngn),
         shippingFeeNgn: Number(created.shipping_fee_ngn),
         totalAmountNgn: Number(created.total_amount_ngn),
+        payableNowNgn,
+        balanceDueNgn: Number(created.balance_due_ngn ?? 0),
         currencyCode: "NGN",
       },
       { status: 201, headers: noStoreHeaders },
