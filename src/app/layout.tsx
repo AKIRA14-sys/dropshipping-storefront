@@ -9,7 +9,8 @@ import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { canIndexSite, storeDescription, storeName } from "@/config/store";
 import { getSiteUrl } from "@/lib/supabase/client";
 import { getCategories } from "@/lib/categories";
-import "./globals.css";
+import "./storefront.css";
+import "./retail-theme.css";
 
 const indexingEnabled = canIndexSite();
 const baseUrl = getSiteUrl();
