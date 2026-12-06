@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import type { CategorySlug } from "@/types/category";
 import "@fontsource-variable/dm-sans";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
@@ -7,6 +8,7 @@ import { SiteHeader } from "@/components/layout/Header";
 import { SiteFooter } from "@/components/layout/Footer";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { WhatsAppFloat } from "@/components/layout/WhatsAppFloat";
+import { NezukoWidget } from "@/components/assistant/NezukoWidget";
 import { CartDrawer } from "@/components/cart/CartDrawer";
 import { canIndexSite, storeDescription, storeName } from "@/config/store";
 import { getSiteUrl } from "@/lib/supabase/client";
@@ -56,6 +58,18 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
               <main id="main-content">{children}</main>
               <SiteFooter settings={storeSettings} />
               <WhatsAppFloat whatsappNumber={storeSettings.whatsappNumber} />
+              {storeSettings.aiAssistantEnabled && (
+                <NezukoWidget
+                  assistantName={storeSettings.aiAssistantName}
+                  whatsappNumber={storeSettings.whatsappNumber}
+                  collectBirthday={storeSettings.aiBirthdayEnabled}
+                  birthYearRequired={false}
+                  categories={categories.slice(0, 10).map((category) => ({
+                    slug: String(category.slug as CategorySlug),
+                    name: category.name,
+                  }))}
+                />
+              )}
               <MobileBottomNav />
               <CartDrawer />
             </CartProvider>
