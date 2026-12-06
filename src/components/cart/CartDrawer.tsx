@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, ImageOff, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { lineAvailableStock, linePrice } from "@/lib/cart-utils";
@@ -17,11 +17,21 @@ interface AddedToastDetail {
   imageUrl: string | null;
 }
 
+const HISTORY_STATE_KEY = "storefrontCartDrawer";
+
 export function CartDrawer() {
   const { items, itemCount, currencySubtotals, setQuantity, removeItem } = useCart();
+  // The drawer ALWAYS starts closed. Item persistence lives in CartContext and
+  // is deliberately kept separate from this open/closed state.
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<AddedToastDetail | null>(null);
   const [runtime, setRuntime] = useState<CheckoutRuntimeStatus | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const historyEntryRef = useRef(false);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     let cancelled = false;
@@ -61,20 +71,97 @@ export function CartDrawer() {
     };
   }, []);
 
+  // Body scroll lock. Compensating for the removed scrollbar keeps the page
+  // from shifting sideways on desktop when the drawer opens.
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const { body, documentElement } = document;
+    const prevOverflow = body.style.overflow;
+    const prevPaddingRight = body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+    body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+    return () => {
+      body.style.overflow = prevOverflow;
+      body.style.paddingRight = prevPaddingRight;
+    };
+  }, [open]);
+
+  // Escape closes; focus moves into the drawer on open and back to the trigger
+  // on close.
+  useEffect(() => {
+    if (!open) {
+      restoreFocusRef.current?.focus?.({ preventScroll: true });
+      restoreFocusRef.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    restoreFocusRef.current = active instanceof HTMLElement ? active : null;
+    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus({ preventScroll: true }));
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setOpen(false);
+        window.dispatchEvent(new CustomEvent("storefront:close-cart-drawer"));
+        return;
+      }
+      if (event.key !== "Tab" || !drawerRef.current) return;
+      const focusable = Array.from(
+        drawerRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      window.cancelAnimationFrame(frame);
       document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  // Android/browser Back closes the drawer instead of leaving the page. One
+  // sentinel history entry is pushed while open and always consumed on close,
+  // so normal navigation is never trapped.
+  useEffect(() => {
+    if (!open) return;
+
+    if (!historyEntryRef.current) {
+      historyEntryRef.current = true;
+      window.history.pushState({ ...(window.history.state ?? {}), [HISTORY_STATE_KEY]: true }, "");
+    }
+
+    const onPopState = () => {
+      if (!openRef.current) return;
+      // The user pressed Back while the drawer was open: consume the entry and
+      // close the drawer without breaking the page they were viewing.
+      historyEntryRef.current = false;
+      setOpen(false);
+    };
+
+    const onExternalClose = () => {
+      if (!openRef.current) return;
+      if (historyEntryRef.current) {
+        historyEntryRef.current = false;
+        window.history.back();
+      }
+      setOpen(false);
+    };
+
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("storefront:close-cart-drawer", onExternalClose);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("storefront:close-cart-drawer", onExternalClose);
     };
   }, [open]);
 
@@ -144,6 +231,7 @@ export function CartDrawer() {
       />
 
       <aside
+        ref={drawerRef}
         className={`mini-cart-drawer ${open ? "is-open" : ""}`}
         role="dialog"
         aria-modal={open}
@@ -158,10 +246,11 @@ export function CartDrawer() {
             <span className="mini-cart-badge">{itemCount}</span>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className="mini-cart-close"
             aria-label="Close mini bag"
-            onClick={() => setOpen(false)}
+            onClick={() => window.dispatchEvent(new CustomEvent("storefront:close-cart-drawer"))}
           >
             <X size={19} />
           </button>

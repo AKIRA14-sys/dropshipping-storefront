@@ -41,7 +41,14 @@ export const metadata: Metadata = {
   robots: { index: indexingEnabled, follow: indexingEnabled },
 };
 
-export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: "#ffffff",
+  width: "device-width",
+  initialScale: 1,
+  // Required for env(safe-area-inset-*) to resolve on notched iPhones; without
+  // it every safe-area padding in the CSS silently becomes 0.
+  viewportFit: "cover",
+};
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const [categories, storeSettings] = await Promise.all([getCategories(), getStoreSettings()]);

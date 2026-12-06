@@ -2301,15 +2301,21 @@ body {
   }
 }
 
+/* Reduced motion shortens animation duration. It must NEVER neutralise a
+   transform that is doing layout or visibility work: the cart drawer is hidden
+   off-canvas by `translateX`, so `transform: none !important` here used to pin
+   the drawer permanently open for anyone with Reduce Motion enabled. */
 @media (prefers-reduced-motion: reduce) {
   .retail-mosaic-card,
   .retail-side-promo,
   .product-card,
-  .department-card,
+  .department-card {
+    transition: none !important;
+  }
+
   .mini-cart-drawer,
   .mini-cart-backdrop {
-    transition: none !important;
-    transform: none !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -2414,16 +2420,27 @@ body {
   border: 0;
   background: rgba(15, 23, 42, 0.45);
   backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.22s ease;
+  transition:
+    opacity 0.22s ease,
+    visibility 0s linear 0.22s;
 }
 
 .mini-cart-backdrop.is-visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition:
+    opacity 0.22s ease,
+    visibility 0s linear 0s;
 }
 
+/* Closed state is driven by `visibility` + `inert` as well as the off-canvas
+   transform, so no later rule (reduced motion, print, overrides) can leave the
+   drawer painted over the page. The transform only animates the slide. */
 .mini-cart-drawer {
   position: fixed;
   top: 0;
@@ -2431,17 +2448,29 @@ body {
   bottom: 0;
   z-index: 240;
   width: min(420px, 94vw);
+  max-width: 100vw;
   background: #ffffff;
   border-left: 1px solid #e2e8f0;
   box-shadow: -20px 0 50px rgba(15, 23, 42, 0.16);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   transform: translateX(104%);
-  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  visibility: hidden;
+  pointer-events: none;
+  overscroll-behavior: contain;
+  transition:
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0.26s;
 }
 
 .mini-cart-drawer.is-open {
   transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
 }
 
 .mini-cart-header {
@@ -4480,8 +4509,9 @@ body {
 .nezuko-launcher {
   position: fixed;
   left: 16px;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  z-index: 70;
+  /* Clears the floating bottom navigation (115) so the bubble is tappable. */
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  z-index: 255;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -4535,16 +4565,33 @@ body {
   position: fixed;
   left: 16px;
   bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-  z-index: 71;
+  /* Above the cart drawer (240) so the assistant is never buried, and above
+     the bottom navigation (115) so the composer stays reachable. */
+  z-index: 250;
   display: flex;
   flex-direction: column;
   width: min(380px, calc(100vw - 32px));
-  max-height: min(620px, calc(100vh - 120px));
+  /* A real height, not a cap: without this the panel collapses to the size of
+     its content whenever the conversation is short. */
+  height: min(620px, calc(100vh - 120px));
+  height: min(620px, calc(100dvh - 120px));
+  max-height: calc(100vh - 120px);
+  max-height: calc(100dvh - 120px);
   background: #ffffff;
   border: 1px solid var(--line);
   border-radius: 20px;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
   overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Fixed children must never be squeezed by the flex column. */
+.nezuko-head,
+.nezuko-tabs,
+.nezuko-credit-banner,
+.nezuko-composer,
+.nezuko-foot {
+  flex: 0 0 auto;
 }
 
 .nezuko-head {
@@ -4666,17 +4713,22 @@ body {
   line-height: 1.4;
 }
 
+/* The conversation is the only scrolling region: it takes the leftover height
+   (min-height: 0 is required for a flex child to scroll) while the header and
+   composer stay pinned. */
 .nezuko-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px;
   gap: 10px;
 }
 
 .nezuko-thread {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -4844,6 +4896,7 @@ body {
 }
 
 .nezuko-composer {
+  flex: 0 0 auto;
   display: flex;
   gap: 8px;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
@@ -5118,6 +5171,9 @@ body {
   cursor: pointer;
 }
 
+/* Tall, near-full-height assistant on phones. `dvh` tracks the collapsing
+   address bar, so the composer is never hidden behind browser chrome; `svh`
+   keeps the top edge visible before the bar collapses. */
 @media (max-width: 640px) {
   .nezuko-launcher-copy {
     display: none;
@@ -5125,7 +5181,9 @@ body {
 
   .nezuko-launcher {
     padding: 8px;
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    /* Sits above the floating nav pill instead of behind it. */
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
   }
 
   .nezuko-panel {
@@ -5133,8 +5191,57 @@ body {
     right: 0;
     bottom: 0;
     width: 100%;
-    max-height: 86vh;
-    border-radius: 18px 18px 0 0;
+    height: calc(100vh - 12px);
+    height: calc(100dvh - 12px);
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    box-shadow: 0 -18px 48px rgba(15, 23, 42, 0.26);
+  }
+
+  .nezuko-head {
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
+  }
+
+  /* The sheet owns the bottom of the screen, so it takes over safe-area
+     padding from the navigation that is now underneath it. */
+  .nezuko-composer {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .nezuko-body {
+    padding: 12px 12px 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .nezuko-bubble {
+    max-width: 92%;
+  }
+}
+
+/* Very small phones: reclaim vertical space from the tabs. */
+@media (max-width: 640px) and (max-height: 620px) {
+  .nezuko-credit-banner {
+    display: none;
+  }
+
+  .nezuko-quick {
+    display: none;
+  }
+}
+
+/* Landscape phones: the sheet would be unusable full-height, so it becomes a
+   centred card. */
+@media (max-width: 900px) and (max-height: 480px) {
+  .nezuko-panel {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    border-radius: 16px;
   }
 }
 
@@ -5142,5 +5249,97 @@ body {
   .nezuko-launcher,
   .nezuko-panel {
     display: none !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shopping bag drawer — responsive sizing                             */
+/* The drawer is anchored to the viewport, never to the page. On phones */
+/* it becomes a full-height panel with real safe-area padding for the   */
+/* notch/status bar and the home indicator, and it always sits above    */
+/* the floating bottom navigation instead of fighting it.               */
+/* ------------------------------------------------------------------ */
+.mini-cart-drawer {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
+.mini-cart-header {
+  padding-top: max(18px, calc(12px + env(safe-area-inset-top, 0px)));
+  flex: none;
+}
+
+.mini-cart-items {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.mini-cart-footer {
+  flex: none;
+}
+
+@media (max-width: 760px) {
+  .mini-cart-drawer {
+    width: min(420px, 100vw);
+    border-left: 0;
+    box-shadow: none;
+  }
+
+  /* Empty state should breathe rather than being squeezed by the header. */
+  .mini-cart-empty {
+    padding: 20px 10px;
+  }
+}
+
+@media (max-width: 420px) {
+  .mini-cart-drawer {
+    width: 100vw;
+  }
+
+  .mini-cart-header {
+    padding: max(14px, calc(10px + env(safe-area-inset-top, 0px))) 16px 14px;
+  }
+
+  .mini-cart-items {
+    padding: 14px 16px;
+  }
+
+  .mini-cart-footer {
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Landscape phones are short: keep the close button reachable and shrink the
+   supporting chrome instead of the scroll area. */
+@media (max-height: 460px) and (max-width: 900px) {
+  .mini-cart-shipping-bar {
+    display: none;
+  }
+
+  .mini-cart-header {
+    padding-top: max(10px, env(safe-area-inset-top, 0px));
+    padding-bottom: 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Fixed-overlay stacking contract                                     */
+/* Only these layers may float; everything else stays in the flow.     */
+/*   70   sticky page bits                                            */
+/*  115   mobile bottom navigation                                     */
+/*  210   WhatsApp button                                              */
+/*  230   cart backdrop  · 240 cart drawer                             */
+/*  250   NEZUKO panel   · 255 NEZUKO launcher                         */
+/*  260   quick-view modal                                             */
+/* The assistant must be reachable above the cart drawer and the nav,  */
+/* otherwise its composer is unclickable on small screens.             */
+/* ------------------------------------------------------------------ */
+
+/* Reserve space for the floating nav so the last product row and any page
+   CTA can never be covered by it. */
+@media (max-width: 760px) {
+  main#main-content {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
 }
