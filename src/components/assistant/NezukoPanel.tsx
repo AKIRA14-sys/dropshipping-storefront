@@ -81,7 +81,7 @@ export function NezukoPanel({
   const [modelReady, setModelReady] = useState(false);
   const [addedSlug, setAddedSlug] = useState("");
 
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const productSlug = useMemo(() => {
     const match = pathname?.match(/^\/products\/([^/?#]+)/);
     return match?.[1] ?? undefined;
@@ -125,9 +125,15 @@ export function NezukoPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep the newest message visible without yanking the view away from someone
+  // who has scrolled up to read an older reply.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [bubbles, tab, editing]);
+    const body = bodyRef.current;
+    if (!body) return;
+    const distanceFromBottom = body.scrollHeight - body.scrollTop - body.clientHeight;
+    if (distanceFromBottom > 120) return;
+    body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+  }, [bubbles, tab, editing, sending]);
 
   useEffect(() => {
     saveChatHistory(bubbles.slice(-24).map(({ role, content }) => ({ role, content })));
@@ -294,7 +300,7 @@ export function NezukoPanel({
         </div>
       )}
 
-      <div className="nezuko-body">
+      <div className="nezuko-body" ref={bodyRef}>
         {!ready && <p className="nezuko-loading">One moment…</p>}
 
         {showForm && (
@@ -388,7 +394,7 @@ export function NezukoPanel({
                   <span />
                 </div>
               )}
-              <div ref={endRef} />
+              <div aria-hidden="true" />
             </div>
 
             {bubbles.length < 2 && (
