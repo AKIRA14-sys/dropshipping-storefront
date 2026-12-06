@@ -13,6 +13,7 @@ export function AddToCartButton({
   quantity = 1,
   actionLabel = "Add to bag",
   onAdded,
+  beforeAdd,
 }: {
   product: Product;
   compact?: boolean;
@@ -20,6 +21,11 @@ export function AddToCartButton({
   quantity?: number;
   actionLabel?: string;
   onAdded?: () => void;
+  /**
+   * Runs before the cart is touched. Returning false cancels the add so the
+   * caller can explain which choice is missing.
+   */
+  beforeAdd?: () => boolean;
 }) {
   const { addItem, verification } = useCart();
   const [added, setAdded] = useState(false);
@@ -51,6 +57,7 @@ export function AddToCartButton({
           : actionLabel;
   async function handleAdd() {
     if (disabled) return;
+    if (beforeAdd && !beforeAdd()) return;
     setPending(true);
     setFeedback("");
     const safeQuantity = Math.max(1, Math.min(Math.floor(quantity), available));

@@ -249,7 +249,12 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
             <div key={`${line.product.id}:${line.variantKey}`}>
               <span>
                 {line.product.name}
-                {line.variantLabel ? ` · ${line.variantLabel}` : ""} × {line.quantity}
+                {line.options.length
+                  ? ` · ${line.options.map((option) => `${option.label}: ${option.value}`).join(" · ")}`
+                  : line.variantLabel
+                    ? ` · ${line.variantLabel}`
+                    : ""}{" "}
+                × {line.quantity}
               </span>
               <strong>{formatPrice(linePrice(line) * line.quantity, line.product.currency_code)}</strong>
             </div>
@@ -318,13 +323,41 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
         }),
       });
 
+      // Refuse to submit an order whose options are incomplete or sold out.
+      // The API re-checks this; doing it here avoids a pointless round trip and
+      // points the customer at the exact product.
+      for (const line of items) {
+        const stock =
+          line.product.variants.find((variant) => variant.id === line.variantId)?.stock_quantity ??
+          (line.product.variants.length ? 0 : line.product.stock_quantity);
+        if (line.product.variants.length > 0 && !line.variantId) {
+          setError(`Please choose the available options for ${line.product.name} before checking out.`);
+          setSubmitting(false);
+          return;
+        }
+        if (stock < line.quantity) {
+          setError(
+            stock <= 0
+              ? `${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} just sold out. Please update your bag.`
+              : `Only ${stock} of ${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} left. Please reduce the quantity.`,
+          );
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const payload = (await response.json().catch(() => null)) as {
         authorizationUrl?: string;
         error?: string;
       } | null;
 
       if (!response.ok || !payload?.authorizationUrl) {
-        setError(payload?.error || "Could not start checkout. No payment was taken.");
+        setError(
+          payload?.error ||
+            (response.status === 409
+              ? "Some items in your bag need attention. Please review your selections and try again."
+              : "Could not start checkout. No payment was taken."),
+        );
         setSubmitting(false);
         return;
       }
@@ -649,7 +682,12 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                 <div className="summary-line" key={`${line.product.id}:${line.variantKey}`}>
                   <span>
                     {line.product.name}
-                    {line.variantLabel ? ` (${line.variantLabel})` : ""} × {line.quantity}
+                    {line.options.length
+                      ? ` (${line.options.map((option) => `${option.label}: ${option.value}`).join(", ")})`
+                      : line.variantLabel
+                        ? ` (${line.variantLabel})`
+                        : ""}{" "}
+                    × {line.quantity}
                   </span>
                   <span>{formatPrice(linePrice(line) * line.quantity, "NGN")}</span>
                 </div>

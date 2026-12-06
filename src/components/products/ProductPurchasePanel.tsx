@@ -23,6 +23,15 @@ import { ShareProductButton } from "@/components/products/ShareProductButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
 import { useCart } from "@/context/CartContext";
 import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_SETTINGS, formatWhatsAppHref } from "@/lib/store-settings";
+import { VariantSelector } from "@/components/products/VariantSelector";
+import {
+  buildOptionGroups,
+  evaluateSelection,
+  variantPrice,
+  variantStock,
+  variantSummary,
+  type VariantOptions,
+} from "@/lib/variant-selection";
 import type { Product, ProductVariant } from "@/types/product";
 import type { PaymentPlan, PromoRuntimeState, StoreSettings } from "@/types/store-settings";
 import { formatPrice } from "@/lib/utils";
@@ -40,47 +49,97 @@ export function ProductPurchasePanel({
 }) {
   const router = useRouter();
   const { addItem, verification } = useCart();
-  const [options, setOptions] = useState<Record<string, string>>({});
+  const [options, setOptions] = useState<VariantOptions>({});
   const [simpleVariant, setSimpleVariant] = useState("");
+  const [invalidKeys, setInvalidKeys] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
   const [buyingPlan, setBuyingPlan] = useState<PaymentPlan | null>(null);
+  const [addBlocked, setAddBlocked] = useState<string | null>(null);
 
-  const optionKeys = useMemo(
-    () => [...new Set(product.variants.flatMap((variant) => Object.keys(variant.options)))],
-    [product.variants],
-  );
-  const selectedVariant: ProductVariant | null = optionKeys.length
-    ? (product.variants.find((variant) =>
-        optionKeys.every((key) => options[key] && variant.options[key] === options[key]),
-      ) ?? null)
-    : product.variants.length
-      ? (product.variants.find((variant) => variant.id === simpleVariant) ?? null)
-      : null;
+  const groups = useMemo(() => buildOptionGroups(product), [product]);
+  const usesCombinations = groups.length > 0;
+  const selection = useMemo(() => evaluateSelection(product, options), [product, options]);
+
+  const selectedVariant: ProductVariant | null = usesCombinations
+    ? selection.variant
+    : (product.variants.find((variant) => variant.id === simpleVariant) ?? null);
+
   const baseAvailable = product.variants.length
     ? product.variants.some((variant) => variant.stock_quantity > 0)
     : product.stock_quantity > 0;
-  const selectedPrice = selectedVariant?.price_ngn ?? product.price_ngn;
+  const selectedPrice = variantPrice(selectedVariant, product);
   const comparePrice =
     selectedVariant?.price_ngn === null || selectedVariant?.price_ngn === undefined
       ? product.compare_at_price_ngn
       : null;
-  const stock = selectedVariant?.stock_quantity ?? (product.variants.length ? null : product.stock_quantity);
+  const rawStock = product.variants.length
+    ? selectedVariant
+      ? variantStock(selectedVariant, product)
+      : null
+    : product.stock_quantity;
+  const stock = usesCombinations ? (selection.variant ? selection.variant.stock_quantity : null) : rawStock;
   const onSale = comparePrice !== null && comparePrice > selectedPrice;
-  const maxQuantity = stock === null ? 0 : Math.min(20, stock);
-  const canChooseQuantity = product.variants.length === 0 || selectedVariant !== null;
+  const maxQuantity = stock === null ? 0 : Math.max(0, Math.min(20, stock));
+
+  // A product is purchasable only when the *chosen* thing is valid.
+  const hasChosen = usesCombinations
+    ? Boolean(selectedVariant)
+    : product.variants.length
+      ? Boolean(selectedVariant)
+      : true;
+  const canChooseQuantity = hasChosen && (stock ?? 0) > 0;
   const canDirectCheckout =
     checkoutEnabled &&
     product.currency_code.toUpperCase() === "NGN" &&
     verification === "verified" &&
-    canChooseQuantity &&
-    (stock ?? 0) > 0;
+    canChooseQuantity;
 
   useEffect(() => {
     setQuantity(1);
   }, [selectedVariant?.id, stock]);
 
+  /**
+   * Nothing reaches the cart unless the customer has made every required
+   * choice. We never pick a size or colour for them.
+   */
+  function handleAddToCart(): boolean {
+    if (!usesCombinations) {
+      if (product.variants.length && !selectedVariant) {
+        setAddBlocked("Choose an option to continue.");
+        return false;
+      }
+      if ((stock ?? 0) <= 0) {
+        setAddBlocked("This product is out of stock right now.");
+        return false;
+      }
+      setAddBlocked(null);
+      return true;
+    }
+    const result = evaluateSelection(product, options);
+    if (!result.canAdd) {
+      setInvalidKeys(
+        result.missing.length
+          ? groups.filter((group) => !options[group.key]?.trim()).map((group) => group.key)
+          : [],
+      );
+      setAddBlocked(result.message);
+      return false;
+    }
+    setInvalidKeys([]);
+    setAddBlocked(null);
+    return true;
+  }
+
+  function handleOptionChange(next: VariantOptions) {
+    setOptions(next);
+    setAddBlocked(null);
+    // Clear the error flag for any group the customer has now answered.
+    setInvalidKeys((current) => current.filter((key) => !next[key]?.trim()));
+  }
+
   async function handleQuickCheckout(plan: PaymentPlan) {
-    if (!canDirectCheckout || buyingPlan) return;
+    if (buyingPlan) return;
+    if (!handleAddToCart()) return;
     setBuyingPlan(plan);
     const added = await addItem(product, quantity, selectedVariant);
     setBuyingPlan(null);
@@ -89,6 +148,11 @@ export function ProductPurchasePanel({
 
   function availabilityText() {
     if (!baseAvailable) return "Out of stock right now";
+    if (usesCombinations && !selectedVariant && selection.missing.length) {
+      return selection.missing.length === 1
+        ? `Select a ${selection.missing[0].toLowerCase()} to see stock`
+        : `Select ${selection.missing.map((label) => label.toLowerCase()).join(" and ")} to see stock`;
+    }
     if (selectedVariant) {
       if (stock === 0) return "This option is unavailable";
       if (stock !== null && stock <= 5) return `Only ${stock} left in stock`;
@@ -102,7 +166,9 @@ export function ProductPurchasePanel({
   const isLowStock = stock !== null && stock > 0 && stock <= 5;
   const whatsappOrderHref = formatWhatsAppHref(
     storeSettings.whatsappNumber,
-    `Hello NEXTVO, I want to order ${product.name}${selectedVariant ? ` (${selectedVariant.label})` : ""} — ${formatPrice(selectedPrice, product.currency_code)} × ${quantity}.`,
+    `Hello NEXTVO, I want to order ${product.name}${
+      selectedVariant ? ` (${variantSummary(selectedVariant)})` : ""
+    } — ${formatPrice(selectedPrice, product.currency_code)} × ${quantity}.`,
   );
 
   return (
@@ -125,44 +191,23 @@ export function ProductPurchasePanel({
         </div>
       )}
 
-      {product.variants.length > 0 &&
-        (optionKeys.length ? (
-          optionKeys.map((key) => {
-            const values = [
-              ...new Set(product.variants.map((variant) => variant.options[key]).filter(Boolean)),
-            ];
-            const label = key.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
-            return (
-              <label className="form-field variant-field" key={key}>
-                <span>{label}</span>
-                <select
-                  value={options[key] ?? ""}
-                  onChange={(event) => setOptions((current) => ({ ...current, [key]: event.target.value }))}
-                >
-                  <option value="">Choose {label.toLowerCase()}</option>
-                  {values.map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            );
-          })
-        ) : (
-          <label className="form-field variant-field">
-            <span>Option</span>
-            <select value={simpleVariant} onChange={(event) => setSimpleVariant(event.target.value)}>
-              <option value="">Choose an option</option>
-              {product.variants.map((variant) => (
-                <option key={variant.id} value={variant.id} disabled={variant.stock_quantity <= 0}>
-                  {variant.label}
-                  {variant.stock_quantity <= 0 ? " · unavailable" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+      <VariantSelector
+        product={product}
+        options={options}
+        onChange={handleOptionChange}
+        invalidKeys={invalidKeys}
+        simpleVariantId={simpleVariant}
+        onSimpleVariantChange={(variantId) => {
+          setSimpleVariant(variantId);
+          setAddBlocked(null);
+        }}
+      />
+
+      {addBlocked && (
+        <p className="variant-blocked" role="alert">
+          {addBlocked}
+        </p>
+      )}
 
       <p
         className={`availability ${stock === 0 || !baseAvailable ? "availability-out" : ""} ${
@@ -237,8 +282,16 @@ export function ProductPurchasePanel({
         ) : null}
 
         <div className="pdp-secondary-cta-row">
-          {product.variants.length > 0 && !selectedVariant ? (
+          {!baseAvailable ? (
             <button type="button" className="button button-outline add-button" disabled>
+              <ShoppingBag size={16} /> Out of stock
+            </button>
+          ) : !hasChosen ? (
+            <button
+              type="button"
+              className="button button-outline add-button"
+              onClick={() => void handleAddToCart()}
+            >
               <ShoppingBag size={16} /> Choose an option above
             </button>
           ) : (
@@ -247,6 +300,7 @@ export function ProductPurchasePanel({
               selectedVariant={selectedVariant}
               quantity={quantity}
               actionLabel="Add to Bag"
+              beforeAdd={handleAddToCart}
             />
           )}
 

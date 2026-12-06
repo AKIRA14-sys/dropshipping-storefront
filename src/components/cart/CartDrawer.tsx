@@ -330,7 +330,13 @@ export function CartDrawer() {
                         <Trash2 size={14} />
                       </button>
                     </div>
-                    {line.variantLabel && <span className="mini-cart-variant">{line.variantLabel}</span>}
+                    {line.options.length > 0 ? (
+                      <span className="mini-cart-variant">
+                        {line.options.map((option) => `${option.label}: ${option.value}`).join(" · ")}
+                      </span>
+                    ) : (
+                      line.variantLabel && <span className="mini-cart-variant">{line.variantLabel}</span>
+                    )}
                     <div className="mini-cart-line-bottom">
                       <div className="mini-cart-stepper">
                         <button

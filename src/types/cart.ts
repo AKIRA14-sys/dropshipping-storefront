@@ -1,11 +1,20 @@
 import type { Product } from "@/types/product";
 
+export interface CartOption {
+  /** Display label, e.g. "Colour". */
+  label: string;
+  /** Selected value, e.g. "Black". */
+  value: string;
+}
+
 export interface CartLine {
   product: Product;
   quantity: number;
   variantId: string | null;
   variantKey: string;
   variantLabel: string | null;
+  /** Structured choices, so the cart can show "Colour: Black · Size: 42". */
+  options: CartOption[];
 }
 
 export interface AddressInput {

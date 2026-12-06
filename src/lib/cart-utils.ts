@@ -1,5 +1,6 @@
 import type { CartLine } from "@/types/cart";
 import type { Product } from "@/types/product";
+import { prettyOptionLabel, variantSummary } from "@/lib/variant-selection";
 
 export interface StoredCartRow {
   productId: string;
@@ -100,15 +101,21 @@ export function materializeCartLines(rows: StoredCartRow[], products: Product[])
     }
     const quantity = Math.min(row.quantity, 20, stock);
     if (quantity < row.quantity) adjustedCount += 1;
-    const optionLabel = variant
-      ? variant.label || Object.values(variant.options).filter(Boolean).join(" · ") || "Selected option"
-      : null;
+    // Prefer the option values over the admin-entered label: the values are what
+    // the customer actually clicked, and they survive label edits in Admin.
+    const optionLabel = variant ? variantSummary(variant) || variant.label || "Selected option" : null;
+    const options = variant
+      ? Object.entries(variant.options ?? {})
+          .map(([key, value]) => ({ label: prettyOptionLabel(key), value: String(value) }))
+          .filter((entry) => entry.value.trim())
+      : [];
     lines.push({
       product,
       quantity,
       variantId: variant?.id ?? null,
       variantKey: variant?.id ?? "default",
       variantLabel: optionLabel,
+      options,
     });
   }
   return { lines, removedCount, adjustedCount };

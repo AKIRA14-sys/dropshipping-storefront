@@ -22,6 +22,16 @@ export interface ProductImage {
   sort_order: number;
 }
 
+/** Ordered option definition from `product_variant_options` (migration 012). */
+export interface ProductVariantOption {
+  option_key: string;
+  option_label: string;
+  display_as: "text" | "swatch";
+  display_order: number;
+  is_required: boolean;
+  option_values: string[];
+}
+
 export interface ProductVariant {
   id: string;
   label: string;
@@ -50,6 +60,11 @@ export interface Product {
   card_image_url?: string | null;
   images: ProductImage[];
   variants: ProductVariant[];
+  /**
+   * Admin-ordered option groups (migration 012). Optional so hand-built Product
+   * objects stay valid; the mapper always populates it (empty when unset).
+   */
+  variant_options?: ProductVariantOption[];
   attributes: ProductAttributes;
   search_terms: string[];
   featured: boolean;
