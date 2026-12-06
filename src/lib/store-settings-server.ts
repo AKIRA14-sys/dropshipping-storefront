@@ -95,6 +95,30 @@ export async function getStoreSettings(): Promise<StoreSettings> {
         typeof row.inspect_before_balance_enabled === "boolean"
           ? row.inspect_before_balance_enabled
           : DEFAULT_STORE_SETTINGS.inspectBeforeBalanceEnabled,
+      aiAssistantEnabled:
+        typeof row.ai_assistant_enabled === "boolean"
+          ? row.ai_assistant_enabled
+          : DEFAULT_STORE_SETTINGS.aiAssistantEnabled,
+      aiAssistantName:
+        typeof row.ai_assistant_name === "string" && row.ai_assistant_name.trim()
+          ? row.ai_assistant_name.trim()
+          : DEFAULT_STORE_SETTINGS.aiAssistantName,
+      aiBirthdayEnabled:
+        typeof row.ai_birthday_enabled === "boolean"
+          ? row.ai_birthday_enabled
+          : DEFAULT_STORE_SETTINGS.aiBirthdayEnabled,
+      aiBirthdayDiscountNgn:
+        row.ai_birthday_discount_ngn !== undefined && row.ai_birthday_discount_ngn !== null
+          ? Number(row.ai_birthday_discount_ngn)
+          : DEFAULT_STORE_SETTINGS.aiBirthdayDiscountNgn,
+      aiBirthdayMinOrderNgn:
+        row.ai_birthday_min_order_ngn !== undefined && row.ai_birthday_min_order_ngn !== null
+          ? Number(row.ai_birthday_min_order_ngn)
+          : DEFAULT_STORE_SETTINGS.aiBirthdayMinOrderNgn,
+      aiBirthdayWindowDays:
+        typeof row.ai_birthday_window_days === "number"
+          ? row.ai_birthday_window_days
+          : DEFAULT_STORE_SETTINGS.aiBirthdayWindowDays,
     };
   } catch {
     return DEFAULT_STORE_SETTINGS;

@@ -21,6 +21,7 @@ interface CreateOrderBody {
   };
   paymentPlan?: unknown;
   requestTestVideo?: unknown;
+  deviceToken?: unknown;
   items?: unknown;
   saveAddress?: unknown;
   addressLabel?: unknown;
@@ -153,11 +154,26 @@ export async function POST(request: Request) {
     requestTestVideo,
   };
 
+  // NEZUKO profile, used only to apply an existing birthday credit. The credit
+  // is re-validated in SQL, so a forged token cannot discount an order.
+  let profileId: string | null = null;
+  if (typeof body.deviceToken === "string" && /^[A-Za-z0-9_-]{16,80}$/.test(body.deviceToken.trim())) {
+    const { data: profileRow } = await admin
+      .from("ai_customer_profiles")
+      .select("id,user_id")
+      .eq("device_token", body.deviceToken.trim())
+      .maybeSingle();
+    if (profileRow && (!profileRow.user_id || profileRow.user_id === user.id)) {
+      profileId = String(profileRow.id);
+    }
+  }
+
   const { data: rpcData, error: rpcError } = await admin.rpc("create_checkout_order", {
     p_user_id: user.id,
     p_customer_email: user.email,
     p_delivery: deliveryPayload,
     p_items: normalizedItems,
+    p_profile_id: profileId,
   });
 
   if (rpcError || !rpcData) {

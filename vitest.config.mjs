@@ -8,6 +8,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(rootDir, "src"),
+      // Tests import server helpers that declare "server-only"; map it to an
+      // empty module so the guard does not fire outside a Next build.
+      "server-only": path.resolve(rootDir, "tests/server-only-stub.ts"),
     },
   },
   test: {

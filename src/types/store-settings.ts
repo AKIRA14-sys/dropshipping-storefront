@@ -23,6 +23,12 @@ export interface StoreSettings {
   firstOrdersGiftLabel: string;
   preDispatchVideoEnabled: boolean;
   inspectBeforeBalanceEnabled: boolean;
+  aiAssistantEnabled: boolean;
+  aiAssistantName: string;
+  aiBirthdayEnabled: boolean;
+  aiBirthdayDiscountNgn: number;
+  aiBirthdayMinOrderNgn: number;
+  aiBirthdayWindowDays: number;
 }
 
 export interface PromoRuntimeState {

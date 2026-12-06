@@ -21,6 +21,7 @@ import { AccountGate } from "@/components/auth/AuthForms";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 import { linePrice } from "@/lib/cart-utils";
+import { readAssistantDeviceToken } from "@/lib/nezuko-client";
 import { calculateShippingQuote, NIGERIA_STATES } from "@/lib/shipping";
 import {
   calculateOrderPaymentBreakdown,
@@ -313,6 +314,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
             quantity: line.quantity,
           })),
           saveAddress: selectedAddressId === "new" && saveAddress,
+          deviceToken: readAssistantDeviceToken(),
         }),
       });
 

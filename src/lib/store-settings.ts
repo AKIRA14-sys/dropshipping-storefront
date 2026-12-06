@@ -24,6 +24,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   firstOrdersGiftLabel: "Free Type-C Cable Gift",
   preDispatchVideoEnabled: true,
   inspectBeforeBalanceEnabled: true,
+  aiAssistantEnabled: true,
+  aiAssistantName: "NEZUKO",
+  aiBirthdayEnabled: true,
+  aiBirthdayDiscountNgn: 1000,
+  aiBirthdayMinOrderNgn: 10000,
+  aiBirthdayWindowDays: 7,
 };
 
 export const DEFAULT_STORE_REVIEWS: StoreReview[] = [1, 2, 3, 4, 5].map((slotNumber) => ({
