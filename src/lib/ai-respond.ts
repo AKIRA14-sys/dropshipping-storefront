@@ -23,13 +23,56 @@ export interface AssistantAnswer {
   source: "model" | "local";
 }
 
-function firstName(context: AssistantContext): string {
-  const name = context.profile?.displayName?.trim().split(/\s+/)[0];
-  return name && name.length <= 24 ? name : "";
+const NON_NAME = new Set([
+  "who",
+  "what",
+  "you",
+  "u",
+  "me",
+  "hi",
+  "hello",
+  "hey",
+  "ok",
+  "okay",
+  "yes",
+  "no",
+  "bot",
+  "ai",
+  "admin",
+  "customer",
+  "user",
+  "guest",
+  "test",
+  "there",
+  "please",
+  "thanks",
+  "abeg",
+]);
+
+/**
+ * The name NEZUKO is allowed to address the shopper by. Nothing is echoed back
+ * unless it is a plausible, customer-provided name: this is what turned a
+ * "who are you" message into "Zenitsu, I couldn't match that exactly".
+ */
+function safeAddressee(context: AssistantContext): string {
+  const name = sanitizeDisplayName(context.profile?.displayName);
+  return name ? name.split(/\s+/)[0] : "";
+}
+
+export function sanitizeDisplayName(raw: string | null | undefined): string {
+  const value = (raw ?? "")
+    .replace(/[^\p{L}\s'-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40);
+  if (!value) return "";
+  const first = value.split(" ")[0].toLowerCase();
+  if (NON_NAME.has(first)) return "";
+  return value;
 }
 
 function greeting(context: AssistantContext): string {
-  const name = firstName(context);
+  const name = safeAddressee(context);
   const hello = name ? `Hi ${name} 👋` : "Hi 👋";
   const state = context.profile?.stateRegion;
   const delivery = state ? ` Delivery to ${state} is ${deliveryFeeLine(context, state)}` : "";
@@ -52,13 +95,41 @@ function deliveryFeeLine(context: AssistantContext, stateRegion: string): string
 }
 
 type Intent =
-  "delivery" | "pod" | "commitment" | "return" | "authentic" | "video" | "track" | "greeting" | "product";
+  | "delivery"
+  | "pod"
+  | "commitment"
+  | "return"
+  | "authentic"
+  | "video"
+  | "track"
+  | "greeting"
+  | "identity"
+  | "thanks"
+  | "help"
+  | "product";
 
 function detectIntent(message: string): Intent {
-  const text = message.toLowerCase();
+  const text = message
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Identity / small talk must be matched before product search, otherwise
+  // "who are you" falls through and NEZUKO answers with unrelated products.
+  if (
+    /(who (are|r) (you|u)|who is this|what (are|r) (you|u)|(are|r) (you|u) (a )?(bot|robot|human|real|ai)|your name|what should i call you|tell me about (yourself|your self)|introduce yourself|na who be you)/.test(
+      text,
+    )
+  )
+    return "identity";
+  if (/(^(thanks|thank you|thx|tanx)\b|well done|nice one|ok thanks)/.test(text)) return "thanks";
+  if (/(what can you do|how can you help|what do you do|help me|i need help)/.test(text)) return "help";
+
+  const text0 = message.toLowerCase();
   // Pay-on-delivery questions must win over the generic "delivery" match.
   if (/(pay on delivery|pay on deliver|pay when|pod\b|on delivery|pay at delivery)/.test(text)) return "pod";
-  if (/(commitment|1,?500|2,?000|upfront|deposit)/.test(text)) return "commitment";
+  if (/(commitment|1,?500|2,?000|upfront|deposit)/.test(text0)) return "commitment";
   if (/(^(hi|hello|hey|good (morning|afternoon|evening))\b|how far|hiya)/.test(text)) return "greeting";
   if (/(track|where is my|order status|delivery status)/.test(text)) return "track";
   if (/(deliver|delivery|shipping|how much.*(my area|lagos|abuja|ibadan)|fee to)/.test(text))
@@ -71,8 +142,12 @@ function detectIntent(message: string): Intent {
 
 function localAnswer(context: AssistantContext, message: string, turns: AiChatTurn[]): AssistantAnswer {
   const intent = detectIntent(message);
-  const { settings, profile } = context;
-  const name = firstName(context);
+  const { settings, ai, profile } = context;
+  // Only greet by name when the profile name came from onboarding. Never echo a
+  // nickname the shopper typed at NEZUKO itself ("who are you" used to come back
+  // as "Zenitsu, I couldn't match that exactly"), and never use an obvious
+  // non-name as the addressee.
+  const name = safeAddressee(context);
   const prefix = name ? `${name}, ` : "";
 
   if (intent === "greeting") {
@@ -187,6 +262,52 @@ function localAnswer(context: AssistantContext, message: string, turns: AiChatTu
     return {
       reply: `Open the Track page and enter your tracking code (it starts with NXV-). If you don't have it, ${settings.ownerName} can find it on WhatsApp with your phone number.`,
       products: [],
+      handoff: false,
+      source: "local",
+    };
+  }
+
+  if (intent === "identity") {
+    const name = safeAddressee(context);
+    return {
+      reply: [
+        `I'm ${ai.assistantName} 👋 — the shopping assistant inside NEXTVO, ${settings.ownerName}'s store at ${settings.storeLocation}.`,
+        `I'm not ${settings.ownerName} and I'm not a person — I'm here to check prices and stock, explain delivery and Pay on Delivery, and help you find the right item.`,
+        name ? `Anything you want me to look up, ${name}?` : "What can I help you find today?",
+      ].join(" "),
+      products: [],
+      handoff: false,
+      source: "local",
+    };
+  }
+
+  if (intent === "thanks") {
+    return {
+      reply:
+        `You're welcome ${safeAddressee(context) || ""}🙂 If you need anything else — price, delivery fee, or Pay on Delivery — just ask.`.replace(
+          "  ",
+          " ",
+        ),
+      products: [],
+      handoff: false,
+      source: "local",
+    };
+  }
+
+  if (intent === "help") {
+    const state = profile?.stateRegion;
+    const pods = settings.podEnabled
+      ? `Pay on Delivery works in ${settings.podCoverage === "nationwide" ? "every state" : "Ibadan / Oyo State"}, with a ${naira(settings.commitmentFeeIbadanNgn)} commitment fee inside Ibadan.`
+      : "Pay on Delivery is paused right now.";
+    return {
+      reply: [
+        `I can help with four things: finding a product, the delivery fee to your area, how Pay on Delivery works, and returns.`,
+        state ? `You told me you're in ${state}, so I already know your delivery fee.` : "",
+        pods,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      products: rankProductsForProfile(context.products, profile, 2).map(productToCard),
       handoff: false,
       source: "local",
     };

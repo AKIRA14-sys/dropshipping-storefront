@@ -27,7 +27,14 @@ function env(name: string): string {
 }
 
 export function getProviderConfig(): ProviderConfig | null {
-  const apiKey = env("NVIDIA_API_KEY") || env("AI_PROVIDER_API_KEY") || env("OPENAI_COMPATIBLE_API_KEY");
+  // Accept the common spellings so a key pasted as AI_API_KEY / NIM_API_KEY
+  // still enables the model instead of silently degrading to local answers.
+  const apiKey =
+    env("NVIDIA_API_KEY") ||
+    env("NIM_API_KEY") ||
+    env("AI_PROVIDER_API_KEY") ||
+    env("AI_API_KEY") ||
+    env("OPENAI_COMPATIBLE_API_KEY");
   if (!apiKey) return null;
 
   const baseUrl = env("AI_PROVIDER_BASE_URL") || env("NVIDIA_BASE_URL") || DEFAULT_BASE_URL;
@@ -93,7 +100,8 @@ export async function runAssistantModel(
     });
 
     if (!response.ok) {
-      console.error("NEZUKO model request failed", response.status);
+      const detail = await response.text().catch(() => "");
+      console.error("NEZUKO model request failed", response.status, config.model, detail.slice(0, 200));
       return null;
     }
 

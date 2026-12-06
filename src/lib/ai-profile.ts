@@ -6,6 +6,41 @@ const BUDGET_BANDS: AiBudgetBand[] = ["under_10k", "10k_30k", "30k_60k", "60k_pl
 
 export { AGE_BANDS, BUDGET_BANDS };
 
+const NON_NAME_WORDS = new Set([
+  "who",
+  "what",
+  "you",
+  "u",
+  "me",
+  "hi",
+  "hello",
+  "hey",
+  "ok",
+  "okay",
+  "yes",
+  "no",
+  "bot",
+  "ai",
+  "admin",
+  "customer",
+  "user",
+  "guest",
+  "test",
+  "there",
+  "please",
+  "thanks",
+  "abeg",
+]);
+
+export function isPlausibleName(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const words = trimmed.split(/\s+/);
+  if (words.length > 4) return false;
+  if (NON_NAME_WORDS.has(words[0].toLowerCase())) return false;
+  return true;
+}
+
 export function settingsFromStore(settings: StoreSettings, row?: Record<string, unknown> | null): AiSettings {
   const source = row ?? {};
   const num = (value: unknown, fallback: number) =>
@@ -40,7 +75,15 @@ export function sanitizeProfilePatch(input: unknown): Record<string, unknown> {
   const now = new Date().toISOString();
 
   if (typeof body.displayName === "string") {
-    patch.display_name = body.displayName.replace(/\s+/g, " ").trim().slice(0, 60);
+    // Letters, spaces, apostrophes and hyphens only, and never an obvious
+    // non-name — NEZUKO must not end up addressing a shopper as "Zenitsu"
+    // because they typed a sentence into the name field.
+    const cleaned = body.displayName
+      .replace(/[^\p{L}\s'-]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 40);
+    patch.display_name = isPlausibleName(cleaned) ? cleaned : "";
   }
   if (body.birthDay === null) patch.birth_day = null;
   else if (typeof body.birthDay === "number" && Number.isInteger(body.birthDay))

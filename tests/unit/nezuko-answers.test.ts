@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getProviderConfig, isAssistantModelConfigured } from "@/lib/ai-provider";
 import { guardReply, searchProducts } from "@/lib/ai-context";
 import { localOnlyAnswer } from "@/lib/ai-respond";
-import { settingsFromStore } from "@/lib/ai-profile";
+import { isPlausibleName, sanitizeProfilePatch, settingsFromStore } from "@/lib/ai-profile";
 import { DEFAULT_STORE_SETTINGS } from "@/lib/store-settings";
 import type { AiProfile } from "@/types/ai-assistant";
 import type { Product } from "@/types/product";
@@ -190,5 +190,67 @@ describe("NEZUKO model provider", () => {
     delete process.env.AI_PROVIDER_API_KEY;
     delete process.env.AI_PROVIDER_BASE_URL;
     delete process.env.AI_PROVIDER_MODEL;
+  });
+});
+
+describe("NEZUKO identity questions", () => {
+  it("answers 'who are u' as itself instead of dumping products", () => {
+    const answer = localOnlyAnswer(context(), "Who are u", []);
+    expect(answer.reply).toContain("NEZUKO");
+    expect(answer.reply).toContain("Akira");
+    expect(answer.products).toEqual([]);
+    expect(answer.handoff).toBe(false);
+  });
+
+  it("recognises the common identity phrasings", () => {
+    for (const question of [
+      "who are you",
+      "what are you",
+      "are you a robot",
+      "your name?",
+      "na who be you",
+    ]) {
+      const answer = localOnlyAnswer(context(), question, []);
+      expect(answer.reply, question).toContain("NEZUKO");
+      expect(answer.products, question).toEqual([]);
+    }
+  });
+
+  it("never echoes a nickname the shopper typed at the assistant", () => {
+    // A profile name of "Zenitsu" was previously used as the addressee, which
+    // produced "Zenitsu, I couldn't match that exactly" on a "who are u" query.
+    const answer = localOnlyAnswer(context(), "hmm what is this", []);
+    expect(answer.reply.startsWith("Zenitsu")).toBe(false);
+    expect(answer.reply).not.toContain("couldn't match that exactly, ");
+  });
+
+  it("answers thanks and capabilities without searching the catalogue", () => {
+    expect(localOnlyAnswer(context(), "thanks", []).products).toEqual([]);
+    const help = localOnlyAnswer(context(), "what can you do", []);
+    expect(help.reply).toContain("delivery");
+    expect(help.handoff).toBe(false);
+  });
+});
+
+describe("NEZUKO display name hygiene", () => {
+  it("rejects sentences and generic words saved as a name", () => {
+    expect(isPlausibleName("who are u")).toBe(false);
+    expect(isPlausibleName("hello")).toBe(false);
+    expect(isPlausibleName("hi")).toBe(false);
+    expect(isPlausibleName("ok")).toBe(false);
+    expect(isPlausibleName("   ")).toBe(false);
+    expect(isPlausibleName("this is a very long sentence indeed")).toBe(false);
+  });
+
+  it("keeps real Nigerian names", () => {
+    expect(isPlausibleName("Tunde")).toBe(true);
+    expect(isPlausibleName("Ngozi Okafor")).toBe(true);
+    expect(isPlausibleName("Ade-Bello")).toBe(true);
+    expect(isPlausibleName("O'Neil")).toBe(true);
+  });
+
+  it("strips punctuation when saving a profile name", () => {
+    const patch = sanitizeProfilePatch({ displayName: "Tunde!!!" });
+    expect(patch.display_name).toBe("Tunde");
   });
 });
