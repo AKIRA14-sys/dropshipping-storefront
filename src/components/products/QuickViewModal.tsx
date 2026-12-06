@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Eye, ImageOff, Minus, Plus, X } from "lucide-react";
+import { VariantSelector } from "@/components/products/VariantSelector";
+import { buildOptionGroups, evaluateSelection, variantPrice } from "@/lib/variant-selection";
 import type { Product, ProductVariant } from "@/types/product";
+import type { VariantOptions } from "@/lib/variant-selection";
 import { productCompareAtPrice, productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
 import { formatPrice } from "@/lib/utils";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
@@ -14,7 +17,7 @@ export function QuickViewButton({ product }: { product: Product }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [options, setOptions] = useState<Record<string, string>>({});
+  const [options, setOptions] = useState<VariantOptions>({});
   const [simpleVariant, setSimpleVariant] = useState("");
   const [quantity, setQuantity] = useState(1);
 
@@ -52,24 +55,46 @@ export function QuickViewButton({ product }: { product: Product }) {
     return [];
   }, [product]);
 
-  const optionKeys = useMemo(
-    () => [...new Set(product.variants.flatMap((variant) => Object.keys(variant.options)))],
-    [product.variants],
-  );
+  const groups = useMemo(() => buildOptionGroups(product), [product]);
+  const usesCombinations = groups.length > 0;
+  const selection = useMemo(() => evaluateSelection(product, options), [product, options]);
+  const [invalidKeys, setInvalidKeys] = useState<string[]>([]);
+  const [blockedMessage, setBlockedMessage] = useState("");
 
-  const selectedVariant: ProductVariant | null = optionKeys.length
-    ? (product.variants.find((variant) =>
-        optionKeys.every((key) => options[key] && variant.options[key] === options[key]),
-      ) ?? null)
+  const selectedVariant: ProductVariant | null = usesCombinations
+    ? selection.variant
     : product.variants.length
       ? (product.variants.find((variant) => variant.id === simpleVariant) ?? null)
       : null;
 
-  const displayPrice = selectedVariant?.price_ngn ?? productDisplayPrice(product);
+  function validateChoice(): boolean {
+    if (usesCombinations) {
+      const result = evaluateSelection(product, options);
+      if (!result.canAdd) {
+        setInvalidKeys(
+          result.missing.length
+            ? groups.filter((group) => !options[group.key]?.trim()).map((group) => group.key)
+            : [],
+        );
+        setBlockedMessage(result.message);
+        return false;
+      }
+    } else if (product.variants.length && !selectedVariant) {
+      setBlockedMessage("Choose an option to continue.");
+      return false;
+    }
+    setInvalidKeys([]);
+    setBlockedMessage("");
+    return true;
+  }
+
+  const displayPrice = variantPrice(selectedVariant, product) || productDisplayPrice(product);
   const comparePrice = selectedVariant ? null : productCompareAtPrice(product);
   const onSale = comparePrice !== null && comparePrice > displayPrice;
   const available = productHasStock(product);
-  const stock = selectedVariant?.stock_quantity ?? (product.variants.length ? null : product.stock_quantity);
+  const stock = usesCombinations
+    ? (selection.variant?.stock_quantity ?? null)
+    : (selectedVariant?.stock_quantity ?? (product.variants.length ? null : product.stock_quantity));
   const maxQty = stock === null ? 1 : Math.min(20, Math.max(1, stock));
   const currentImage = gallery[activeImageIndex] ?? gallery[0] ?? null;
 
@@ -181,47 +206,23 @@ export function QuickViewButton({ product }: { product: Product }) {
 
                 {product.variants.length > 0 && (
                   <div className="quick-view-variants">
-                    {optionKeys.length ? (
-                      optionKeys.map((key) => {
-                        const values = [
-                          ...new Set(product.variants.map((v) => v.options[key]).filter(Boolean)),
-                        ];
-                        const label = key.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
-                        return (
-                          <label className="quick-view-field" key={key}>
-                            <span>{label}</span>
-                            <select
-                              value={options[key] ?? ""}
-                              onChange={(event) =>
-                                setOptions((prev) => ({ ...prev, [key]: event.target.value }))
-                              }
-                            >
-                              <option value="">Choose {label.toLowerCase()}</option>
-                              {values.map((val) => (
-                                <option key={val} value={val}>
-                                  {val}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        );
-                      })
-                    ) : (
-                      <label className="quick-view-field">
-                        <span>Option</span>
-                        <select
-                          value={simpleVariant}
-                          onChange={(event) => setSimpleVariant(event.target.value)}
-                        >
-                          <option value="">Choose an option</option>
-                          {product.variants.map((v) => (
-                            <option key={v.id} value={v.id} disabled={v.stock_quantity <= 0}>
-                              {v.label}
-                              {v.stock_quantity <= 0 ? " · unavailable" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                    <VariantSelector
+                      product={product}
+                      options={options}
+                      onChange={(next) => {
+                        setOptions(next);
+                        setBlockedMessage("");
+                        setInvalidKeys((current) => current.filter((key) => !next[key]?.trim()));
+                      }}
+                      invalidKeys={invalidKeys}
+                      simpleVariantId={simpleVariant}
+                      onSimpleVariantChange={setSimpleVariant}
+                      compact
+                    />
+                    {blockedMessage && (
+                      <p className="variant-blocked" role="alert">
+                        {blockedMessage}
+                      </p>
                     )}
                   </div>
                 )}
@@ -252,22 +253,16 @@ export function QuickViewButton({ product }: { product: Product }) {
                 )}
 
                 <div className="quick-view-actions">
-                  {product.variants.length > 0 && !selectedVariant ? (
-                    <Link
-                      href={`/products/${product.slug}`}
-                      className="button button-dark"
-                      onClick={() => setOpen(false)}
-                    >
-                      Select Options on Page <ArrowUpRight size={15} />
-                    </Link>
-                  ) : (
-                    <AddToCartButton
-                      product={product}
-                      selectedVariant={selectedVariant}
-                      quantity={quantity}
-                      onAdded={() => setOpen(false)}
-                    />
-                  )}
+                  <AddToCartButton
+                    product={product}
+                    selectedVariant={selectedVariant}
+                    quantity={quantity}
+                    actionLabel={
+                      product.variants.length && !selectedVariant ? "Choose an option above" : "Add to bag"
+                    }
+                    beforeAdd={validateChoice}
+                    onAdded={() => setOpen(false)}
+                  />
                   <Link
                     href={`/products/${product.slug}`}
                     className="button button-outline"

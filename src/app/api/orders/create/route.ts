@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { CART_UUID_PATTERN } from "@/lib/cart-utils";
+import { validateOrderLines } from "@/lib/order-variant-validation";
 import { getCheckoutRuntimeStatus, initializePaystackTransaction, nairaToKobo } from "@/lib/paystack";
 import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
 import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/server";
@@ -133,6 +134,22 @@ export async function POST(request: Request) {
       );
     }
     normalizedItems.push({ product_id: productId, variant_id: variantId, quantity });
+  }
+
+  // Server-side variant + stock gate. The SQL RPC re-checks everything, but it
+  // cannot say *which* option is wrong — this runs first so the customer gets a
+  // precise message and no order row is written for an invalid selection.
+  const lineCheck = await validateOrderLines(admin, normalizedItems);
+  if (!lineCheck.ok) {
+    return NextResponse.json(
+      {
+        error: lineCheck.failure.error,
+        code: lineCheck.failure.code,
+        productId: lineCheck.failure.productId,
+        variantId: lineCheck.failure.variantId,
+      },
+      { status: 409, headers: noStoreHeaders },
+    );
   }
 
   const paymentPlan = body.paymentPlan === "pay_on_delivery" ? "pay_on_delivery" : "pay_now";

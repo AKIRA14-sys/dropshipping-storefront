@@ -12,8 +12,40 @@ export interface CatalogResult {
   products: Product[];
 }
 
+/**
+ * Variant option groups come from migration 012 and are optional: if that
+ * migration has not been applied the embed errors out and we silently retry
+ * without it, so the storefront keeps working on older databases.
+ */
+const VARIANT_OPTIONS_EMBED =
+  ", product_variant_options(option_key,option_label,display_as,display_order,is_required,option_values,active)";
+
 const PRODUCT_SELECT =
-  "id, category_id, subcategory_id, slug, name, description, brand, price_ngn, compare_at_price_ngn, currency_code, image_url, stock_quantity, featured, is_new_arrival, active, attributes, search_terms, created_at, categories!inner(slug,name,active), subcategories(slug,name,active), product_images(id,image_url,alt_text,sort_order), product_variants(id,label,sku,options,price_ngn,stock_quantity,active)";
+  "id, category_id, subcategory_id, slug, name, description, brand, price_ngn, compare_at_price_ngn, currency_code, image_url, stock_quantity, featured, is_new_arrival, active, attributes, search_terms, created_at, categories!inner(slug,name,active), subcategories(slug,name,active), product_images(id,image_url,alt_text,sort_order), product_variants(id,label,sku,options,price_ngn,stock_quantity,active)" +
+  VARIANT_OPTIONS_EMBED;
+
+const PRODUCT_SELECT_LEGACY = PRODUCT_SELECT.replace(VARIANT_OPTIONS_EMBED, "");
+
+let variantOptionsSupported: boolean | null = null;
+
+/**
+ * Runs a catalog query, transparently dropping the migration-012 embed once if
+ * the database predates it. The result is cached for the process lifetime.
+ */
+export async function selectWithVariantOptions<T>(
+  run: (select: string) => PromiseLike<{ data: T | null; error: { message?: string; code?: string } | null }>,
+): Promise<{ data: T | null; error: { message?: string; code?: string } | null }> {
+  if (variantOptionsSupported !== false) {
+    const first = await run(PRODUCT_SELECT);
+    if (!first.error) {
+      variantOptionsSupported = true;
+      return first;
+    }
+    if (!/product_variant_options/i.test(first.error.message ?? "")) return first;
+    variantOptionsSupported = false;
+  }
+  return run(PRODUCT_SELECT_LEGACY);
+}
 
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_MAX_ITEMS = 5000;
@@ -113,13 +145,20 @@ export async function getProductsByIds(ids: string[]): Promise<Product[] | null>
 export const getProductBySlug = cache(async (slug: string): Promise<Product | undefined> => {
   const supabase = getSupabaseServerClient();
   if (!supabase || !slug.trim()) return undefined;
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .eq("categories.active", true)
-    .eq("slug", slug.trim())
-    .maybeSingle();
+  // The select string is dynamic, so Supabase's generated types cannot infer the
+  // row shape — cast at the boundary and let mapProduct do the real narrowing.
+  const query = (select: string) =>
+    supabase
+      .from("products")
+      .select(select)
+      .eq("active", true)
+      .eq("categories.active", true)
+      .eq("slug", slug.trim())
+      .maybeSingle() as unknown as PromiseLike<{
+      data: Record<string, unknown> | null;
+      error: { message?: string; code?: string } | null;
+    }>;
+  const { data, error } = await selectWithVariantOptions<Record<string, unknown>>(query);
   if (error || !data) {
     if (error) console.error("Product slug lookup failed", error.code || "unknown");
     return undefined;

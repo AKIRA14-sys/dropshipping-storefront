@@ -147,6 +147,27 @@ describe("Auth redirect, Paystack checkout, and API route hardening", () => {
     expect(unauthRes.status).toBe(401);
 
     mockVerifyUser.mockResolvedValueOnce({ id: "user-123", email: "ada@example.com" });
+    // validateOrderLines() now reads the catalogue before the RPC, so the mock
+    // must answer the products lookup first.
+    mockAdminFrom.mockReturnValueOnce({
+      select: () => ({
+        in: async () => ({
+          data: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              name: "Wireless Charger",
+              price_ngn: 40000,
+              currency_code: "NGN",
+              stock_quantity: 10,
+              active: true,
+              categories: { active: true },
+              product_variants: [],
+            },
+          ],
+          error: null,
+        }),
+      }),
+    });
     mockAdminRpc.mockResolvedValueOnce({
       data: {
         order_id: "order-uuid-1",

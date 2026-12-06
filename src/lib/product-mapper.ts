@@ -1,5 +1,11 @@
 import { isCategorySlug } from "@/data/categories";
-import type { Product, ProductAttributes, ProductImage, ProductVariant } from "@/types/product";
+import type {
+  Product,
+  ProductAttributes,
+  ProductImage,
+  ProductVariant,
+  ProductVariantOption,
+} from "@/types/product";
 
 function isGeneratedCardImageUrl(value: unknown): boolean {
   if (typeof value !== "string") return false;
@@ -35,6 +41,16 @@ interface RawProductImageRow {
   image_url?: unknown;
   alt_text?: unknown;
   sort_order?: unknown;
+}
+
+interface RawVariantOptionRow {
+  option_key?: unknown;
+  option_label?: unknown;
+  display_as?: unknown;
+  display_order?: unknown;
+  is_required?: unknown;
+  option_values?: unknown;
+  active?: unknown;
 }
 
 interface RawProductVariantRow {
@@ -146,6 +162,26 @@ export function mapProduct(row: Record<string, unknown>): Product | null {
       };
     });
 
+  const rawVariantOptions = Array.isArray(row.product_variant_options)
+    ? (row.product_variant_options as RawVariantOptionRow[])
+    : [];
+  const variantOptions: ProductVariantOption[] = rawVariantOptions
+    .filter((option) => option && option.active !== false)
+    .map((option) => ({
+      option_key: String(option.option_key ?? "")
+        .trim()
+        .toLowerCase(),
+      option_label: String(option.option_label ?? "").trim(),
+      display_as: (option.display_as === "swatch" ? "swatch" : "text") as ProductVariantOption["display_as"],
+      display_order: Number(option.display_order ?? 0),
+      is_required: option.is_required !== false,
+      option_values: Array.isArray(option.option_values)
+        ? option.option_values.map((value) => String(value ?? "").trim()).filter(Boolean)
+        : [],
+    }))
+    .filter((option) => option.option_key && option.option_label)
+    .sort((a, b) => a.display_order - b.display_order);
+
   const rawAttributes =
     row.attributes && typeof row.attributes === "object" && !Array.isArray(row.attributes)
       ? (row.attributes as ProductAttributes)
@@ -176,6 +212,7 @@ export function mapProduct(row: Record<string, unknown>): Product | null {
     card_image_url: cardImageUrl,
     images: displayImages,
     variants,
+    variant_options: variantOptions,
     attributes: rawAttributes,
     search_terms: rawSearchTerms,
     featured: row.featured === true,
