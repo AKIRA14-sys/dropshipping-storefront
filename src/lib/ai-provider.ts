@@ -66,16 +66,52 @@ export interface AssistantModelMessage {
   content: string;
 }
 
+export interface ModelCallResult {
+  ok: boolean;
+  content: string | null;
+  /** HTTP status, 0 for a network/abort failure, -1 when no key is configured. */
+  status: number;
+  /** Short, key-free reason suitable for an error message. */
+  reason: string;
+  model: string;
+  latencyMs: number;
+}
+
+function envPresence(): Record<string, boolean> {
+  return {
+    NVIDIA_API_KEY: Boolean(env("NVIDIA_API_KEY")),
+    NIM_API_KEY: Boolean(env("NIM_API_KEY")),
+    AI_PROVIDER_API_KEY: Boolean(env("AI_PROVIDER_API_KEY")),
+    AI_API_KEY: Boolean(env("AI_API_KEY")),
+    OPENAI_COMPATIBLE_API_KEY: Boolean(env("OPENAI_COMPATIBLE_API_KEY")),
+  };
+}
+
 /**
- * Calls the configured model. Returns null on any failure so the caller can
- * degrade to the deterministic catalogue answer instead of erroring.
+ * Prefix and length only. Never the key itself — enough to spot a truncated
+ * paste, a stray space, or a non-nvapi key without leaking the secret.
  */
-export async function runAssistantModel(
+function keyFingerprint(apiKey: string): string {
+  const prefix = apiKey.slice(0, 6);
+  return `${prefix}… (${apiKey.length} chars)`;
+}
+
+async function callModel(
   messages: AssistantModelMessage[],
   options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
-): Promise<string | null> {
+): Promise<ModelCallResult> {
+  const started = Date.now();
   const config = getProviderConfig();
-  if (!config) return null;
+  if (!config) {
+    return {
+      ok: false,
+      content: null,
+      status: -1,
+      reason: "No model API key is configured for this deployment.",
+      model: "",
+      latencyMs: 0,
+    };
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
@@ -99,23 +135,121 @@ export async function runAssistantModel(
       signal: controller.signal,
     });
 
+    const latencyMs = Date.now() - started;
+    const raw = await response.text().catch(() => "");
+
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.error("NEZUKO model request failed", response.status, config.model, detail.slice(0, 200));
-      return null;
+      const reason = `HTTP ${response.status}: ${raw.replace(/\s+/g, " ").slice(0, 180) || "no body"}`;
+      console.error("NEZUKO model request failed", response.status, config.model, reason);
+      return { ok: false, content: null, status: response.status, reason, model: config.model, latencyMs };
     }
 
-    const payload = (await response.json()) as {
-      choices?: { message?: { content?: unknown } }[];
-    };
+    let payload: { choices?: { message?: { content?: unknown } }[] } = {};
+    try {
+      payload = JSON.parse(raw) as typeof payload;
+    } catch {
+      return {
+        ok: false,
+        content: null,
+        status: response.status,
+        reason: "Model returned a non-JSON response.",
+        model: config.model,
+        latencyMs,
+      };
+    }
+
     const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== "string") return null;
-    const trimmed = content.trim();
-    return trimmed ? trimmed.slice(0, 2400) : null;
-  } catch {
-    console.error("NEZUKO model request unavailable");
-    return null;
+    if (typeof content !== "string" || !content.trim()) {
+      return {
+        ok: false,
+        content: null,
+        status: response.status,
+        reason: "Model returned an empty message.",
+        model: config.model,
+        latencyMs,
+      };
+    }
+    return {
+      ok: true,
+      content: content.trim().slice(0, 2400),
+      status: response.status,
+      reason: "ok",
+      model: config.model,
+      latencyMs,
+    };
+  } catch (error) {
+    const latencyMs = Date.now() - started;
+    const aborted = error instanceof Error && error.name === "AbortError";
+    const reason = aborted
+      ? "Request timed out after 20s."
+      : `Network error: ${error instanceof Error ? error.message : "unknown"}`;
+    console.error("NEZUKO model request unavailable", reason);
+    return { ok: false, content: null, status: 0, reason, model: config.model, latencyMs };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Legacy shape used by the reply builder. */
+export async function runAssistantModel(
+  messages: AssistantModelMessage[],
+  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
+): Promise<string | null> {
+  const result = await callModel(messages, options);
+  return result.ok ? result.content : null;
+}
+
+/**
+ * Diagnostic used by /api/assistant/health. Runs a real one-token request so
+ * the answer reflects live behaviour, not just whether a variable exists.
+ */
+export async function probeModel(): Promise<{
+  configured: boolean;
+  envKeys: Record<string, boolean>;
+  keyFingerprint: string | null;
+  baseUrl: string | null;
+  model: string | null;
+  reachable: boolean;
+  status: number | null;
+  reason: string;
+  latencyMs: number;
+  sample: string | null;
+}> {
+  const config = getProviderConfig();
+  const envKeys = envPresence();
+  if (!config) {
+    return {
+      configured: false,
+      envKeys,
+      keyFingerprint: null,
+      baseUrl: null,
+      model: null,
+      reachable: false,
+      status: null,
+      reason: "NVIDIA_API_KEY is not present in this deployment's environment.",
+      latencyMs: 0,
+      sample: null,
+    };
+  }
+
+  const result = await callModel(
+    [
+      { role: "system", content: "Reply with exactly: pong" },
+      { role: "user", content: "ping" },
+    ],
+    { maxTokens: 12, temperature: 0, timeoutMs: 15_000 },
+  );
+
+  return {
+    configured: true,
+    envKeys,
+    keyFingerprint: keyFingerprint(config.apiKey),
+    baseUrl: config.baseUrl,
+    model: config.model,
+    reachable: result.ok,
+    status: result.status,
+    reason: result.reason,
+    latencyMs: result.latencyMs,
+    sample: result.content,
+  };
 }

@@ -131,3 +131,33 @@ npm run lint && npm run typecheck && npm test && npm run build
 
 - `tests/unit/ai-assistant.test.ts` — birthday maths, credit window, guard rails, profile sanitising
 - `tests/unit/nezuko-answers.test.ts` — real delivery/POD/stock answers, price guard, provider config
+
+---
+
+## 7. "The key is in Vercel but replies are still canned"
+
+Open this URL on the deployment you are testing:
+
+```
+https://<your-site>/api/assistant/health
+```
+
+It runs a real one-token request to NVIDIA and reports what happened. The API key is never returned — only a 6-character prefix and its length, which is enough to spot a truncated paste or a trailing space.
+
+| `verdict`                                           | Meaning                                         | Fix                                       |
+| :-------------------------------------------------- | :---------------------------------------------- | :---------------------------------------- |
+| `No API key reached this deployment`                | `NVIDIA_API_KEY` is not in **this** environment | Add it to the right target, then redeploy |
+| `Key is present but the request failed (HTTP 401…)` | Key rejected                                    | Regenerate at build.nvidia.com            |
+| `… (HTTP 403…)`                                     | Key lacks access to that model                  | Change `AI_PROVIDER_MODEL`                |
+| `… (HTTP 404…)`                                     | Model id wrong or retired                       | Use `meta/llama-3.3-70b-instruct`         |
+| `… (HTTP 429…)`                                     | Rate limited (NVIDIA free tier is 40 RPM)       | Wait, or move to a paid key               |
+| `… (Network error / timed out)`                     | Function could not reach the host               | Check egress/firewall                     |
+| `OK — … answered in Nms`                            | Working                                         | —                                         |
+
+**Three things that commonly make a correct key look broken:**
+
+1. **Scope.** A variable set to _Production_ only is absent from _Preview_ deployments. Variables are per-environment.
+2. **Redeploy needed.** Vercel injects variables at build time; adding one does not update a running deployment. Redeploy _after_ saving.
+3. **Wrong project.** The storefront is the Vercel project `shopora` (aliased `nextvo-shop.vercel.app`).
+
+You can also confirm the live path per message: the chat API returns `"source": "model"` when the model answered, and `"source": "local"` when it fell back to catalogue answers.

@@ -254,3 +254,35 @@ describe("NEZUKO display name hygiene", () => {
     expect(patch.display_name).toBe("Tunde");
   });
 });
+
+describe("NEZUKO model diagnostics", () => {
+  it("reports a clear reason when no key reached the deployment", async () => {
+    for (const name of [
+      "NVIDIA_API_KEY",
+      "NIM_API_KEY",
+      "AI_PROVIDER_API_KEY",
+      "AI_API_KEY",
+      "OPENAI_COMPATIBLE_API_KEY",
+    ]) {
+      delete process.env[name];
+    }
+    const { probeModel } = await import("@/lib/ai-provider");
+    const probe = await probeModel();
+    expect(probe.configured).toBe(false);
+    expect(probe.reachable).toBe(false);
+    expect(probe.reason).toContain("NVIDIA_API_KEY");
+  });
+
+  it("never returns the raw key, only a prefix and length", async () => {
+    process.env.NVIDIA_API_KEY = "nvapi-secret-do-not-leak-1234567890";
+    const { probeModel } = await import("@/lib/ai-provider");
+    // Point at a closed port so the probe fails fast without network access.
+    process.env.AI_PROVIDER_BASE_URL = "http://127.0.0.1:9/v1";
+    const probe = await probeModel();
+    expect(probe.configured).toBe(true);
+    expect(probe.keyFingerprint).toBe("nvapi-… (35 chars)");
+    expect(JSON.stringify(probe)).not.toContain("secret-do-not-leak");
+    delete process.env.NVIDIA_API_KEY;
+    delete process.env.AI_PROVIDER_BASE_URL;
+  });
+});
