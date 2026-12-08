@@ -176,18 +176,20 @@ describe("NEZUKO model provider", () => {
     process.env.NVIDIA_API_KEY = "nvapi-test";
     const config = getProviderConfig();
     expect(config?.baseUrl).toBe("https://integrate.api.nvidia.com/v1");
-    expect(config?.model).toBe("meta/llama-3.3-70b-instruct");
+    // The verified free Nemotron chat model, not the older Llama default.
+    expect(config?.model).toBe("nvidia/nemotron-3.5-bolt-e4b");
     delete process.env.NVIDIA_API_KEY;
   });
 
   it("stays swappable through env vars", () => {
-    process.env.AI_PROVIDER_API_KEY = "sk-other";
+    // AI_PROVIDER_* are the legacy generic overrides; they still steer NVIDIA.
+    process.env.NVIDIA_API_KEY = "nvapi-test";
     process.env.AI_PROVIDER_BASE_URL = "https://example.test/v1/";
     process.env.AI_PROVIDER_MODEL = "custom-model";
     const config = getProviderConfig();
     expect(config?.baseUrl).toBe("https://example.test/v1");
     expect(config?.model).toBe("custom-model");
-    delete process.env.AI_PROVIDER_API_KEY;
+    delete process.env.NVIDIA_API_KEY;
     delete process.env.AI_PROVIDER_BASE_URL;
     delete process.env.AI_PROVIDER_MODEL;
   });
@@ -259,10 +261,10 @@ describe("NEZUKO model diagnostics", () => {
   it("reports a clear reason when no key reached the deployment", async () => {
     for (const name of [
       "NVIDIA_API_KEY",
-      "NIM_API_KEY",
-      "AI_PROVIDER_API_KEY",
-      "AI_API_KEY",
-      "OPENAI_COMPATIBLE_API_KEY",
+      "GEMINI_API_KEY",
+      "OPENROUTER_API_KEY",
+      "GROQ_API_KEY",
+      "AI_ENABLE_GROQ",
     ]) {
       delete process.env[name];
     }
@@ -270,7 +272,8 @@ describe("NEZUKO model diagnostics", () => {
     const probe = await probeModel();
     expect(probe.configured).toBe(false);
     expect(probe.reachable).toBe(false);
-    expect(probe.reason).toContain("NVIDIA_API_KEY");
+    // Names the free providers that would enable it.
+    expect(probe.reason).toMatch(/free AI provider/i);
   });
 
   it("never returns the raw key, only a prefix and length", async () => {

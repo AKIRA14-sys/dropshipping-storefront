@@ -1,15 +1,18 @@
 import "server-only";
+import { isAssistantModelConfigured as engineConfigured, runAiTask } from "@/lib/ai-engine";
+import { ALL_ADAPTERS, getFishStatus, synthesizeSpeech, type ChatMessage } from "@/lib/ai-adapters";
 
 /**
- * NEZUKO model access.
+ * Compatibility surface for the pre-existing NEZUKO code.
  *
- * Any OpenAI-compatible chat completions endpoint works. NVIDIA NIM is the
- * default, and because the base URL, key and model all come from env vars the
- * provider can be changed without touching code.
- *
- * With no key configured the assistant still runs: `runAssistantModel` returns
- * null and the route falls back to catalogue-only answers.
+ * The real implementation now lives in `ai-engine.ts` (routing, free-only
+ * enforcement, fallback, limits) and `ai-adapters.ts` (one adapter per vendor,
+ * plus Fish Audio). Everything here delegates so there is exactly one provider
+ * system in the codebase — the same one Zenitsu will use.
  */
+
+export type { ChatMessage };
+export type AssistantModelMessage = ChatMessage;
 
 export interface ProviderConfig {
   baseUrl: string;
@@ -18,190 +21,85 @@ export interface ProviderConfig {
   providerLabel: string;
 }
 
-const DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
-const DEFAULT_NVIDIA_MODEL = "meta/llama-3.3-70b-instruct";
-const DEFAULT_NEMOTRON_MODEL = "nvidia/llama-3.1-nemotron-70b-instruct";
-
-function env(name: string): string {
-  return process.env[name]?.trim() ?? "";
-}
-
+/**
+ * The first usable free provider, described in the old shape.
+ * Kept because diagnostics and the reply builder reference it.
+ */
 export function getProviderConfig(): ProviderConfig | null {
-  // Accept the common spellings so a key pasted as AI_API_KEY / NIM_API_KEY
-  // still enables the model instead of silently degrading to local answers.
-  const apiKey =
-    env("NVIDIA_API_KEY") ||
-    env("NIM_API_KEY") ||
-    env("AI_PROVIDER_API_KEY") ||
-    env("AI_API_KEY") ||
-    env("OPENAI_COMPATIBLE_API_KEY");
-  if (!apiKey) return null;
-
-  const baseUrl = env("AI_PROVIDER_BASE_URL") || env("NVIDIA_BASE_URL") || DEFAULT_BASE_URL;
-  const requestedModel = env("AI_PROVIDER_MODEL") || env("NVIDIA_MODEL");
-  const model =
-    requestedModel || (apiKey.startsWith("nvapi-") ? DEFAULT_NVIDIA_MODEL : DEFAULT_NEMOTRON_MODEL);
-
+  const adapter = ALL_ADAPTERS.find((candidate) => !candidate.paid && candidate.isConfigured());
+  if (!adapter) return null;
   return {
-    baseUrl: baseUrl.replace(/\/+$/, ""),
-    apiKey,
-    model,
-    providerLabel: apiKey.startsWith("nvapi-") ? "nvidia" : "openai-compatible",
+    baseUrl: adapter.baseUrl,
+    apiKey: "", // never materialised outside the adapter
+    model: adapter.models.chat ?? "(none)",
+    providerLabel: adapter.id,
   };
 }
 
 export function isAssistantModelConfigured(): boolean {
-  return getProviderConfig() !== null;
+  return engineConfigured();
 }
 
 export function knownModelOptions(): { id: string; label: string }[] {
-  return [
-    { id: DEFAULT_NVIDIA_MODEL, label: "Llama 3.3 70B Instruct" },
-    { id: DEFAULT_NEMOTRON_MODEL, label: "NVIDIA Nemotron 70B" },
-  ];
-}
-
-export interface AssistantModelMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
+  return ALL_ADAPTERS.filter((adapter) => !adapter.paid).map((adapter) => ({
+    id: adapter.id,
+    label: `${adapter.label}${adapter.isConfigured() ? "" : " (no key)"}`,
+  }));
 }
 
 export interface ModelCallResult {
   ok: boolean;
   content: string | null;
-  /** HTTP status, 0 for a network/abort failure, -1 when no key is configured. */
   status: number;
-  /** Short, key-free reason suitable for an error message. */
   reason: string;
   model: string;
   latencyMs: number;
 }
 
-function envPresence(): Record<string, boolean> {
+/**
+ * Legacy helper: returns text or null.
+ */
+export async function runAssistantModel(
+  messages: ChatMessage[],
+  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
+): Promise<string | null> {
+  const result = await runAiTask({
+    task: "chat",
+    messages,
+    maxTokens: options.maxTokens,
+    temperature: options.temperature,
+    timeoutMs: options.timeoutMs,
+    purpose: "assistant-reply",
+  });
+  return result.ok ? result.content : null;
+}
+
+/** Detailed variant, used by the diagnostics endpoint. */
+export async function callAssistantModel(
+  messages: ChatMessage[],
+  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
+): Promise<ModelCallResult> {
+  const result = await runAiTask({
+    task: "chat",
+    messages,
+    maxTokens: options.maxTokens,
+    temperature: options.temperature,
+    timeoutMs: options.timeoutMs,
+    purpose: "assistant-reply",
+  });
   return {
-    NVIDIA_API_KEY: Boolean(env("NVIDIA_API_KEY")),
-    NIM_API_KEY: Boolean(env("NIM_API_KEY")),
-    AI_PROVIDER_API_KEY: Boolean(env("AI_PROVIDER_API_KEY")),
-    AI_API_KEY: Boolean(env("AI_API_KEY")),
-    OPENAI_COMPATIBLE_API_KEY: Boolean(env("OPENAI_COMPATIBLE_API_KEY")),
+    ok: result.ok,
+    content: result.content,
+    status: result.ok ? 200 : 503,
+    reason: result.ok ? "ok" : result.reason,
+    model: result.model ?? "",
+    latencyMs: result.latencyMs,
   };
 }
 
 /**
- * Prefix and length only. Never the key itself — enough to spot a truncated
- * paste, a stray space, or a non-nvapi key without leaking the secret.
- */
-function keyFingerprint(apiKey: string): string {
-  const prefix = apiKey.slice(0, 6);
-  return `${prefix}… (${apiKey.length} chars)`;
-}
-
-async function callModel(
-  messages: AssistantModelMessage[],
-  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
-): Promise<ModelCallResult> {
-  const started = Date.now();
-  const config = getProviderConfig();
-  if (!config) {
-    return {
-      ok: false,
-      content: null,
-      status: -1,
-      reason: "No model API key is configured for this deployment.",
-      model: "",
-      latencyMs: 0,
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
-
-  try {
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages,
-        temperature: options.temperature ?? 0.4,
-        top_p: 0.9,
-        max_tokens: options.maxTokens ?? 320,
-        stream: false,
-      }),
-      signal: controller.signal,
-    });
-
-    const latencyMs = Date.now() - started;
-    const raw = await response.text().catch(() => "");
-
-    if (!response.ok) {
-      const reason = `HTTP ${response.status}: ${raw.replace(/\s+/g, " ").slice(0, 180) || "no body"}`;
-      console.error("NEZUKO model request failed", response.status, config.model, reason);
-      return { ok: false, content: null, status: response.status, reason, model: config.model, latencyMs };
-    }
-
-    let payload: { choices?: { message?: { content?: unknown } }[] } = {};
-    try {
-      payload = JSON.parse(raw) as typeof payload;
-    } catch {
-      return {
-        ok: false,
-        content: null,
-        status: response.status,
-        reason: "Model returned a non-JSON response.",
-        model: config.model,
-        latencyMs,
-      };
-    }
-
-    const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) {
-      return {
-        ok: false,
-        content: null,
-        status: response.status,
-        reason: "Model returned an empty message.",
-        model: config.model,
-        latencyMs,
-      };
-    }
-    return {
-      ok: true,
-      content: content.trim().slice(0, 2400),
-      status: response.status,
-      reason: "ok",
-      model: config.model,
-      latencyMs,
-    };
-  } catch (error) {
-    const latencyMs = Date.now() - started;
-    const aborted = error instanceof Error && error.name === "AbortError";
-    const reason = aborted
-      ? "Request timed out after 20s."
-      : `Network error: ${error instanceof Error ? error.message : "unknown"}`;
-    console.error("NEZUKO model request unavailable", reason);
-    return { ok: false, content: null, status: 0, reason, model: config.model, latencyMs };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-/** Legacy shape used by the reply builder. */
-export async function runAssistantModel(
-  messages: AssistantModelMessage[],
-  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
-): Promise<string | null> {
-  const result = await callModel(messages, options);
-  return result.ok ? result.content : null;
-}
-
-/**
- * Diagnostic used by /api/assistant/health. Runs a real one-token request so
- * the answer reflects live behaviour, not just whether a variable exists.
+ * Health probe. Runs a real task through the router so the answer reflects live
+ * behaviour rather than the presence of an environment variable.
  */
 export async function probeModel(): Promise<{
   configured: boolean;
@@ -215,9 +113,17 @@ export async function probeModel(): Promise<{
   latencyMs: number;
   sample: string | null;
 }> {
-  const config = getProviderConfig();
-  const envKeys = envPresence();
-  if (!config) {
+  const envKeys = {
+    NVIDIA_API_KEY: Boolean(process.env.NVIDIA_API_KEY?.trim()),
+    OPENROUTER_API_KEY: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+    GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    GROQ_API_KEY: Boolean(process.env.GROQ_API_KEY?.trim()),
+  };
+
+  const free = ALL_ADAPTERS.filter((adapter) => !adapter.paid);
+  const usable = free.find((adapter) => adapter.isConfigured());
+
+  if (!usable) {
     return {
       configured: false,
       envKeys,
@@ -226,30 +132,41 @@ export async function probeModel(): Promise<{
       model: null,
       reachable: false,
       status: null,
-      reason: "NVIDIA_API_KEY is not present in this deployment's environment.",
+      reason: "No free AI provider key is present in this deployment.",
       latencyMs: 0,
       sample: null,
     };
   }
 
-  const result = await callModel(
-    [
+  const result = await runAiTask({
+    task: "fast",
+    messages: [
       { role: "system", content: "Reply with exactly: pong" },
       { role: "user", content: "ping" },
     ],
-    { maxTokens: 12, temperature: 0, timeoutMs: 15_000 },
-  );
+    maxTokens: 12,
+    temperature: 0,
+    timeoutMs: 15_000,
+    purpose: "health-probe",
+  });
 
   return {
     configured: true,
     envKeys,
-    keyFingerprint: keyFingerprint(config.apiKey),
-    baseUrl: config.baseUrl,
-    model: config.model,
+    keyFingerprint: usable.fingerprint(),
+    baseUrl: usable.baseUrl,
+    model: result.model ?? usable.models.fast ?? null,
     reachable: result.ok,
-    status: result.status,
-    reason: result.reason,
+    status: result.ok ? 200 : 503,
+    reason: result.ok ? "ok" : result.reason,
     latencyMs: result.latencyMs,
     sample: result.content,
   };
 }
+
+/** Fish Audio wiring, surfaced for diagnostics. */
+export function getTtsStatus() {
+  return getFishStatus();
+}
+
+export { synthesizeSpeech };
