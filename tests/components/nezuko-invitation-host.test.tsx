@@ -94,6 +94,27 @@ describe("automatic welcome invitation", () => {
     expect(screen.getByText(/not a phone call|cannot ring your phone/i)).toBeTruthy();
   });
 
+  it("invites even when the saved name is empty", async () => {
+    // Regression: the host used to `return` when displayName was blank, so a
+    // shopper whose name was rejected got no invitation and no explanation.
+    mockApi({ displayName: "", onboarded: true });
+    renderHost();
+    await waitFor(() => expect(screen.getByText(/incoming voice session/i)).toBeTruthy(), {
+      timeout: 3000,
+    });
+  });
+
+  it("invites when onboarding dispatches an empty name", async () => {
+    mockApi({ displayName: "", onboarded: false });
+    renderHost();
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ONBOARDED_EVENT, { detail: { displayName: "" } }));
+    });
+    await waitFor(() => expect(screen.getByText(/incoming voice session/i)).toBeTruthy(), {
+      timeout: 3000,
+    });
+  });
+
   it("invites a returning onboarded customer without any widget being opened", async () => {
     mockApi({ displayName: "Amaka", onboarded: true });
     renderHost();

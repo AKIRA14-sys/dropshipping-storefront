@@ -16,14 +16,28 @@ import { formatWhatsAppHref } from "@/lib/store-settings";
  *
  * This is an in-page voice conversation, not a telephone call. It only exists
  * while the customer has the site open — a website cannot ring a phone, wake a
- * closed tab, or reach someone after they leave. The UI says so plainly.
+ * closed tab, or reach someone after they leave. The UI says so plainly, and
+ * never pretends to be a real incoming call while looking like one.
  *
- * Flow: invitation -> Answer/Decline -> microphone permission -> greeting ->
- * speech recognition -> existing chat API -> Fish Audio reply -> loop.
+ * Flow: invitation -> Answer (a real tap) -> microphone permission -> greeting
+ * -> speech recognition -> the existing chat API -> Fish Audio reply -> loop.
  *
- * Every step degrades gracefully. No TTS, no microphone, no speech recognition
- * and no network all still leave the customer with a working text chat, and a
- * TTS failure can never stop the invitation from appearing.
+ * WHY THE MICROPHONE IS ONLY REQUESTED FROM A TAP
+ * -----------------------------------------------
+ * `getUserMedia()` needs a user gesture. An earlier version requested it from an
+ * effect, and when the customer opened the session via the phone button it was
+ * called without a gesture at all — so the browser blocked it, and the customer
+ * ended up with an unexplained "microphone blocked" message. Every request for
+ * the microphone now happens inside a click handler, and there is exactly one
+ * of them per session.
+ *
+ * WHY THE VOICE IS PRELOADED ON THE INVITATION SCREEN
+ * ---------------------------------------------------
+ * Speaking the greeting straight after Answer meant a race: the server round
+ * trip for Fish Audio had not finished, so the greeting fell back to the
+ * device's built-in voice — which is not the voice the owner chose. The chosen
+ * voice is now warmed while the phone is still ringing, so the first thing the
+ * customer hears is already correct.
  */
 
 export type CallPhase = "ringing" | "connecting" | "live" | "ended";
@@ -113,6 +127,7 @@ export function NezukoCall({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
+  const [micReady, setMicReady] = useState(false);
   const [listening, setListening] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [transcript, setTranscript] = useState("");
@@ -126,6 +141,8 @@ export function NezukoCall({
   const stopRingRef = useRef<(() => void) | null>(null);
   const endedRef = useRef(false);
   const greetedRef = useRef(false);
+  /** Pre-fetched greeting audio, so the chosen voice plays immediately. */
+  const preloadedRef = useRef<{ text: string; blob: Blob } | null>(null);
   const screenReaderRef = useRef<HTMLDivElement | null>(null);
 
   // Ask the server once whether Fish Audio is usable. A failure here must never
@@ -178,53 +195,87 @@ export function NezukoCall({
     }
   }, []);
 
+  /** Fetches Fish Audio audio for one line, or null when it is unusable. */
+  const fetchSpeech = useCallback(async (text: string): Promise<Blob | null> => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25_000);
+      const response = await fetch("/api/assistant/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+
+      if (response.ok) {
+        const blob = await response.blob();
+        return blob.size > 0 ? blob : null;
+      }
+      // Non-retryable: stop trying Fish Audio for this session rather than
+      // making the customer wait on a doomed request for every reply.
+      if (response.status === 402 || response.status === 502 || response.status === 501) {
+        setTts({ available: false, reason: "" });
+      }
+    } catch {
+      // Network/timeout — caller falls through to the device voice.
+    }
+    return null;
+  }, []);
+
   const speak = useCallback(
     async (text: string) => {
       if (!voiceReplies || !text.trim()) return;
       stopSpeaking();
 
-      if (text.length > 1200) {
-        // Too long for one Fish Audio request; speak the opening only.
-        speakWithDevice(text.slice(0, 1200));
-        return;
-      }
+      const line = text.length > 1200 ? text.slice(0, 1200) : text;
 
       if (tts.available) {
-        try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 25_000);
-          const response = await fetch("/api/assistant/tts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text }),
-            signal: controller.signal,
-          }).finally(() => clearTimeout(timeout));
+        // Use the preloaded clip when it matches, so the chosen voice starts
+        // instantly instead of after a round trip.
+        const preloaded = preloadedRef.current;
+        const blob = preloaded && preloaded.text === line ? preloaded.blob : await fetchSpeech(line);
+        if (preloaded && preloaded.text === line) preloadedRef.current = null;
 
-          if (response.ok) {
-            const blob = await response.blob();
-            if (blob.size > 0) {
-              const audio = new Audio(URL.createObjectURL(blob));
-              audioRef.current = audio;
-              await audio.play();
-              return;
-            }
+        if (blob) {
+          try {
+            const audio = new Audio(URL.createObjectURL(blob));
+            audioRef.current = audio;
+            await audio.play();
+            return;
+          } catch {
+            // Autoplay refused — fall through to the device voice.
           }
-          // Any non-2xx: stop trying Fish Audio for this session so the customer
-          // is not made to wait on a doomed request for every reply.
-          if (response.status === 402 || response.status === 502 || response.status === 501) {
-            setTts({ available: false, reason: "" });
-          }
-        } catch {
-          // Network/timeout — fall through to the device voice.
         }
       }
 
-      if (!speakWithDevice(text)) {
+      if (!speakWithDevice(line)) {
         setWarning("Voice output is not available on this device. The text reply is above.");
       }
     },
-    [speakWithDevice, stopSpeaking, tts.available, voiceReplies],
+    [fetchSpeech, speakWithDevice, stopSpeaking, tts.available, voiceReplies],
   );
+
+  /**
+   * Warms the chosen voice while the phone is still ringing.
+   *
+   * This is what fixes "she used a voice I didn't pick": the greeting used to be
+   * synthesised after Answer, and if that request had not landed yet the fallback
+   * device voice spoke instead.
+   */
+  const preloadGreeting = useCallback(async () => {
+    const greeting = GREETING(name);
+    const blob = await fetchSpeech(greeting);
+    // Only keep it if it is the chosen voice; a null means the device voice
+    // will speak instead, which is the documented fallback.
+    if (blob) preloadedRef.current = { text: greeting, blob };
+  }, [fetchSpeech, name]);
+
+  useEffect(() => {
+    // Deliberately not gated on `tts.available`: the probe and this request race
+    // each other, and waiting for the probe is what let the device voice speak
+    // the first line. A failed attempt costs one cheap request and returns null.
+    void preloadGreeting();
+  }, [preloadGreeting]);
 
   const stopListening = useCallback(() => {
     const recogniser = recogniserRef.current;
@@ -264,8 +315,29 @@ export function NezukoCall({
     [onAsk, speak],
   );
 
-  const startListening = useCallback(() => {
+  const startListening = useCallback(async () => {
     if (muted || thinking || endedRef.current) return;
+
+    // Ask for the microphone only here, inside the tap. Requesting it from an
+    // effect is what made the browser block it.
+    if (!micReady) {
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        setMicReady(true);
+      } catch (issue) {
+        const issueName = issue instanceof Error ? issue.name : "";
+        setError(
+          issueName === "NotAllowedError"
+            ? "Microphone access was blocked. Tap the padlock in your browser bar, allow the microphone, then tap Speak again. You can type your question meanwhile."
+            : "No microphone was found on this device. You can type your question instead.",
+        );
+        return;
+      }
+    }
+
     stopSpeaking();
 
     const recogniser = createBrowserRecogniser();
@@ -309,11 +381,16 @@ export function NezukoCall({
     } catch {
       setError("Could not start the microphone. Tap the microphone button to try again.");
     }
-  }, [muted, sendToNezuko, stopListening, stopSpeaking, thinking]);
+  }, [micReady, muted, sendToNezuko, stopListening, stopSpeaking, thinking]);
 
-  /** Answer: ask for the mic, then greet by name and start the loop. */
+  /**
+   * Answer — always reached from a real tap (the Answer button, or the phone
+   * button in the chat panel). The microphone is NOT requested here: it is
+   * requested when the customer first taps Speak, which is both a genuine
+   * gesture and a clearer moment to explain the prompt.
+   */
   const answer = useCallback(async () => {
-    setPhase("connecting");
+    setPhase("live");
     setError("");
     setWarning("");
     setStatus("Connecting…");
@@ -322,36 +399,10 @@ export function NezukoCall({
     endedRef.current = false;
     markCallAnswered();
 
-    // Permission is requested explicitly so the browser prompt appears in
-    // response to a tap, not out of nowhere.
-    let permission: "granted" | "denied" | "unavailable" = "granted";
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((track) => track.stop());
-      }
-    } catch (issue) {
-      const issueName = issue instanceof Error ? issue.name : "";
-      permission = issueName === "NotAllowedError" ? "denied" : "unavailable";
-    }
-
-    setPhase("live");
-    if (permission === "denied") {
-      setError(
-        "Microphone access is blocked, so I can't hear you — but I can still help by text. Allow the microphone in your browser settings to talk.",
-      );
-    } else if (permission === "unavailable") {
-      setError("No microphone was found on this device. You can still chat by text.");
-    }
-
     const greeting = GREETING(name);
     setLastReply(greeting);
-    setStatus("Tap the microphone and speak.");
     await speak(greeting);
-    // Fire-and-forget: the invitation must not wait on TTS to finish.
-    if (!permission || permission === "granted") {
-      setStatus("Tap the microphone and speak.");
-    }
+    if (!endedRef.current) setStatus("Tap Speak and talk to me.");
   }, [name, speak]);
 
   const decline = useCallback(() => {
@@ -393,7 +444,7 @@ export function NezukoCall({
     };
   }, [phase]);
 
-  // A manual call (phone button) goes straight to connecting + greeting.
+  // A manual call (phone button) goes straight to the greeting.
   useEffect(() => {
     if (autoInvite || phase !== "connecting" || greetedRef.current) return;
     greetedRef.current = true;
@@ -439,25 +490,50 @@ export function NezukoCall({
         tabIndex={-1}
       >
         <div className="nezuko-call-card nezuko-call-incoming">
-          <div className="nezuko-call-avatar is-ringing" aria-hidden="true">
-            {assistantName.slice(0, 1)}
-          </div>
           <p className="nezuko-call-eyebrow">
             <span className="nezuko-call-ring-dot" aria-hidden="true" /> Incoming voice session
           </p>
+
+          {/* Ringing halo: two expanding rings behind the avatar, the same visual
+              language as a phone call screen, clearly labelled as a web session. */}
+          <div className="nezuko-ring-stage" aria-hidden="true">
+            <span className="nezuko-ring-waves">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="nezuko-call-avatar is-ringing">{assistantName.slice(0, 1)}</span>
+          </div>
+
           <h2 className="nezuko-call-name">{assistantName}</h2>
           <p className="nezuko-call-sub">NEXTVO personal shopping assistant</p>
           <p className="nezuko-call-note">{CALL_DISCLOSURE}</p>
+
           <div className="nezuko-call-actions">
-            <button type="button" className="nezuko-call-decline" onClick={decline}>
-              <PhoneOff size={20} />
+            <div className="nezuko-call-action">
+              <button
+                type="button"
+                className="nezuko-call-decline"
+                onClick={decline}
+                aria-label="Decline the voice session"
+              >
+                <PhoneOff size={22} />
+              </button>
               <span>Decline</span>
-            </button>
-            <button type="button" className="nezuko-call-answer" onClick={() => void answer()}>
-              <Phone size={20} />
+            </div>
+            <div className="nezuko-call-action">
+              <button
+                type="button"
+                className="nezuko-call-answer"
+                onClick={() => void answer()}
+                aria-label="Answer the voice session"
+              >
+                <Phone size={22} />
+              </button>
               <span>Answer</span>
-            </button>
+            </div>
           </div>
+
           <button type="button" className="nezuko-text-btn" onClick={() => onClose?.()}>
             Not now, I&apos;ll type instead
           </button>
@@ -555,7 +631,7 @@ export function NezukoCall({
                 stopListening();
                 setStatus("Microphone muted.");
               } else {
-                setStatus("Microphone on. Tap the microphone and speak.");
+                setStatus("Microphone on. Tap Speak and talk to me.");
               }
             }}
             aria-pressed={muted}
@@ -567,7 +643,7 @@ export function NezukoCall({
           <button
             type="button"
             className={`nezuko-call-control nezuko-call-mic${listening ? " is-active" : ""}`}
-            onClick={() => (listening ? stopListening() : startListening())}
+            onClick={() => (listening ? stopListening() : void startListening())}
             disabled={muted || thinking || connecting}
             aria-pressed={listening}
           >

@@ -8,7 +8,7 @@
  *   decideInvitation()   PURE. Reads storage, writes nothing.
  *   markCall*()          WRITES. Only ever called for a real customer action.
  *
- * That split is the whole point. The previous version wrote a *decline* stamp
+ * That split is the whole point. An earlier version wrote a *decline* stamp
  * simply because the invitation had been considered, so a customer whose
  * invitation was suppressed by a cooldown ended up permanently marked as having
  * declined — and a first-time visitor could be locked out before ever seeing the
@@ -18,6 +18,7 @@
 const DECLINED_KEY = "nextvo.nezuko.call.declined.v2";
 const ACCEPTED_KEY = "nextvo.nezuko.call.accepted.v2";
 const SHOWN_KEY = "nextvo.nezuko.call.shown.v2";
+const DISABLED_KEY = "nextvo.nezuko.call.disabled.v2";
 
 /** Legacy keys from the first implementation; read once, then replaced. */
 const LEGACY_DECLINED_KEY = "nextvo.nezuko.call.declined.v1";
@@ -41,7 +42,7 @@ export const SHOWN_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const RING_DURATION_MS = 25_000;
 
 export type InvitationReason =
-  "ok" | "declined" | "answered" | "recently-shown" | "already-offered-this-visit";
+  "ok" | "declined" | "answered" | "recently-shown" | "turned-off" | "already-offered-this-visit";
 
 export interface InvitationDecision {
   /** True only when the incoming-call screen should be rendered now. */
@@ -99,17 +100,19 @@ function remove(key: string): void {
  * once must not each produce an invitation. This in-memory flag is claimed
  * exactly once per page load and never persisted, so a genuine page reload can
  * still re-evaluate the stored cooldowns on their own merits.
- *
- * `reset` is exported through resetCallInvitation() for tests and for the admin
- * "ask me again" preference.
  */
 let offeredThisVisit = false;
 
 /**
  * Decides whether to show the invitation. Pure with respect to storage.
+ *
+ * A customer who switched automatic invitations off is respected permanently
+ * until they switch them back on; a decline is a temporary signal.
  */
 export function decideInvitation(now = Date.now()): InvitationDecision {
   if (offeredThisVisit) return { offer: false, reason: "already-offered-this-visit" };
+
+  if (read(DISABLED_KEY)) return { offer: false, reason: "turned-off" };
 
   const answeredAt = read(ACCEPTED_KEY) ?? read(LEGACY_ACCEPTED_KEY);
   if (answeredAt && now - answeredAt < ANSWER_COOLDOWN_MS) {
@@ -164,6 +167,11 @@ export function markCallInviteShown(now = Date.now()): void {
   write(SHOWN_KEY, now);
 }
 
+/** Removes the short "recently shown" stamp without touching a real decline. */
+export function clearCallInviteShown(): void {
+  remove(SHOWN_KEY);
+}
+
 /** The customer pressed Decline (or closed the invitation). Real intent. */
 export function markCallDeclined(now = Date.now()): void {
   write(DECLINED_KEY, now);
@@ -176,6 +184,29 @@ export function markCallAnswered(now = Date.now()): void {
   // Answering supersedes an earlier decline — they changed their mind.
   remove(DECLINED_KEY);
   remove(LEGACY_DECLINED_KEY);
+}
+
+/**
+ * The customer switched automatic invitations off for good.
+ *
+ * This is separate from declining: a decline says "not this week", this says
+ * "never again unless I ask". Only an explicit preference change sets it.
+ */
+export function disableAutoInvite(now = Date.now()): void {
+  write(DISABLED_KEY, now);
+  remove(DECLINED_KEY);
+  remove(SHOWN_KEY);
+}
+
+/** Switches automatic invitations back on. */
+export function enableAutoInvite(): void {
+  remove(DISABLED_KEY);
+  releaseInvitationSlot();
+}
+
+/** True when the customer has permanently switched automatic invitations off. */
+export function autoInviteDisabled(): boolean {
+  return read(DISABLED_KEY) !== null;
 }
 
 /** Deprecated alias kept so older call sites cannot write a false decline. */
@@ -192,11 +223,12 @@ export function resetCallInvitation(): void {
   remove(DECLINED_KEY);
   remove(ACCEPTED_KEY);
   remove(SHOWN_KEY);
+  remove(DISABLED_KEY);
   remove(LEGACY_DECLINED_KEY);
   remove(LEGACY_ACCEPTED_KEY);
 }
 
-/** Releases the page-load latch without touching durable state (tests only). */
+/** Releases the page-load latch without touching durable state. */
 export function releaseInvitationSlot(): void {
   offeredThisVisit = false;
 }
