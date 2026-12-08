@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getFishStatus, synthesizeSpeech } from "@/lib/ai-adapters";
+import { getFishStatus, listFishVoices, synthesizeSpeech, verifyFishKey } from "@/lib/ai-adapters";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,15 +77,47 @@ export async function POST(request: Request) {
   });
 }
 
-/** Lets the client discover whether voice is even possible before offering it. */
-export async function GET() {
+/**
+ * Lets the client discover whether voice is even possible, and gives the owner a
+ * way to find their voice reference ids without hunting through the website.
+ *
+ *   GET /api/assistant/tts              → availability only
+ *   GET /api/assistant/tts?verify=1     → also checks the key against Fish Audio
+ *   GET /api/assistant/tts?voices=1     → also lists voices this key can use
+ *
+ * Never returns the API key. Voice ids are not secret — they identify a public
+ * voice model — but they are only listed when a valid key is present.
+ */
+export async function GET(request: Request) {
   const status = getFishStatus();
-  return NextResponse.json(
-    {
-      available: status.configured && status.voiceConfigured,
-      model: status.model,
-      voiceConfigured: status.voiceConfigured,
-    },
-    { headers: noStore },
-  );
+  const url = new URL(request.url);
+  const wantsVerify = url.searchParams.get("verify") === "1";
+  const wantsVoices = url.searchParams.get("voices") === "1";
+
+  const payload: Record<string, unknown> = {
+    available: status.configured && status.voiceConfigured,
+    model: status.model,
+    voiceConfigured: status.voiceConfigured,
+  };
+
+  if ((wantsVerify || wantsVoices) && status.configured) {
+    const check = await verifyFishKey();
+    payload.keyCheck = {
+      ok: check.ok,
+      reason: check.reason,
+      scopes: check.scopes,
+      balance: check.balance,
+    };
+
+    if (wantsVoices && check.ok) {
+      const voices = await listFishVoices();
+      payload.voices = voices.ok ? voices.voices : { error: voices.reason };
+      if (voices.ok) {
+        payload.howToUse =
+          "Copy the _id of the voice you want, then set FISH_VOICE_NEZUKO_REFERENCE_ID to it in Vercel and redeploy.";
+      }
+    }
+  }
+
+  return NextResponse.json(payload, { headers: noStore });
 }

@@ -616,3 +616,119 @@ export async function synthesizeSpeech(
     clearTimeout(timeout);
   }
 }
+
+/* ------------------------------------------------- Fish Audio key + voices */
+
+export interface FishKeyCheck {
+  ok: boolean;
+  reason: string;
+  scopes: string[];
+  balance: string | null;
+}
+
+/**
+ * Confirms a key actually works before the owner wires it into a deployment.
+ * Uses GET /apikey/self, which per Fish Audio's docs works with any Classic or
+ * Scoped key and needs no extra scope.
+ */
+export async function verifyFishKey(): Promise<FishKeyCheck> {
+  const apiKey = env("FISH_API_KEY");
+  if (!apiKey) {
+    return { ok: false, reason: "FISH_API_KEY is not set in this deployment.", scopes: [], balance: null };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch("https://api.fish.audio/apikey/self", {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      return {
+        ok: false,
+        reason: `HTTP ${response.status}: ${detail.replace(/\s+/g, " ").slice(0, 140) || "rejected"}`,
+        scopes: [],
+        balance: null,
+      };
+    }
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const scopes = Array.isArray(body.effective_scopes)
+      ? body.effective_scopes.filter((scope): scope is string => typeof scope === "string")
+      : [];
+    const balanceRaw = body.spend_limit_balance ?? body.balance ?? null;
+    return {
+      ok: true,
+      reason: `Key accepted (${scopes.length} scope${scopes.length === 1 ? "" : "s"}).`,
+      scopes,
+      balance: balanceRaw === null ? null : String(balanceRaw),
+    };
+  } catch (error) {
+    const aborted = error instanceof Error && error.name === "AbortError";
+    return {
+      ok: false,
+      reason: aborted ? "Fish Audio timed out." : "Network error reaching Fish Audio.",
+      scopes: [],
+      balance: null,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export interface FishVoice {
+  id: string;
+  title: string;
+  languages: string[];
+  licensed: boolean;
+}
+
+/**
+ * Lists voices available to this key so the owner can copy a reference id
+ * instead of hunting through the Voice Library UI. Ids are public model
+ * identifiers — they are not secrets — but this is only callable when a key is
+ * present.
+ */
+export async function listFishVoices(
+  query?: string,
+): Promise<{ ok: true; voices: FishVoice[] } | { ok: false; reason: string }> {
+  const apiKey = env("FISH_API_KEY");
+  if (!apiKey) return { ok: false, reason: "FISH_API_KEY is not set." };
+
+  const params = new URLSearchParams({ page_size: "20", page_number: "1", sort_by: "score" });
+  if (query?.trim()) params.set("title", query.trim());
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch(`https://api.fish.audio/model?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      return { ok: false, reason: `HTTP ${response.status}: ${detail.replace(/\s+/g, " ").slice(0, 140)}` };
+    }
+    const body = (await response.json().catch(() => ({}))) as { items?: unknown };
+    const items = Array.isArray(body.items) ? body.items : [];
+    const voices: FishVoice[] = items
+      .map((raw) => {
+        const item = raw as Record<string, unknown>;
+        return {
+          id: String(item._id ?? ""),
+          title: String(item.title ?? "Untitled voice"),
+          languages: Array.isArray(item.languages) ? item.languages.map((language) => String(language)) : [],
+          licensed: item.licensed === true,
+        };
+      })
+      .filter((voice) => voice.id);
+
+    return { ok: true, voices };
+  } catch (error) {
+    const aborted = error instanceof Error && error.name === "AbortError";
+    return { ok: false, reason: aborted ? "Fish Audio timed out." : "Network error reaching Fish Audio." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

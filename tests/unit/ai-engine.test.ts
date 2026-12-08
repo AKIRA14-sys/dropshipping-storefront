@@ -347,3 +347,101 @@ describe("Fish Audio text-to-speech", () => {
     expect(adapters.fishVoiceFor("zenitsu")).toBe("zenitsu-voice");
   });
 });
+
+describe("Fish Audio key verification and voice listing", () => {
+  it("reports a missing key without calling the network", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const adapters = await loadAdapters();
+    const check = await adapters.verifyFishKey();
+    expect(check.ok).toBe(false);
+    expect(check.reason).toContain("FISH_API_KEY");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("accepts a valid key and reports its scopes", async () => {
+    process.env.FISH_API_KEY = "sk-fish-test";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ key_type: "scoped", effective_scopes: ["tts:write"], spend_limit_balance: 0 }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+        ),
+      ),
+    );
+    const adapters = await loadAdapters();
+    const check = await adapters.verifyFishKey();
+    expect(check.ok).toBe(true);
+    expect(check.scopes).toEqual(["tts:write"]);
+    expect(check.reason).toMatch(/1 scope/);
+  });
+
+  it("surfaces a rejected key", async () => {
+    process.env.FISH_API_KEY = "sk-fish-bad";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => Promise.resolve(new Response("unauthorised", { status: 401 }))),
+    );
+    const adapters = await loadAdapters();
+    const check = await adapters.verifyFishKey();
+    expect(check.ok).toBe(false);
+    expect(check.reason).toContain("401");
+  });
+
+  it("lists voice ids so the owner can copy one", async () => {
+    process.env.FISH_API_KEY = "sk-fish-test";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              total: 2,
+              items: [
+                { _id: "voice-abc-123", title: "Warm Female", languages: ["en"], licensed: true },
+                { _id: "voice-def-456", title: "Calm Male", languages: ["en"], licensed: false },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+      ),
+    );
+    const adapters = await loadAdapters();
+    const result = await adapters.listFishVoices();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.voices.map((voice) => voice.id)).toEqual(["voice-abc-123", "voice-def-456"]);
+    expect(result.voices[0].licensed).toBe(true);
+  });
+
+  it("drops entries without an id rather than returning junk", async () => {
+    process.env.FISH_API_KEY = "sk-fish-test";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [{ title: "no id here" }, { _id: "good-one", title: "OK" }] }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+        ),
+      ),
+    );
+    const adapters = await loadAdapters();
+    const result = await adapters.listFishVoices();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.voices).toHaveLength(1);
+    expect(result.voices[0].id).toBe("good-one");
+  });
+});
