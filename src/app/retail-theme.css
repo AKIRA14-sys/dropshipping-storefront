@@ -5792,3 +5792,102 @@ body {
     font-size: 0.68rem;
   }
 }
+
+/* ---- NEZUKO invitation host additions ------------------------------------ */
+
+/* The ring animation is the "someone is calling you" cue. It pulses the avatar
+   rather than moving the card, so nothing jumps around on a small screen. */
+.nezuko-call-avatar.is-ringing {
+  animation: nezuko-call-ring 1.4s ease-in-out infinite;
+}
+
+@keyframes nezuko-call-ring {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(47, 107, 255, 0.5);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 14px rgba(47, 107, 255, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nezuko-call-avatar.is-ringing {
+    animation: none;
+    box-shadow: 0 0 0 6px rgba(47, 107, 255, 0.25);
+  }
+}
+
+.nezuko-call-ring-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  vertical-align: middle;
+}
+
+.nezuko-call-hint {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #6b7280;
+}
+
+/* The invitation offers a text escape hatch, and the live screen always has a
+   composer, so a blocked microphone never ends the conversation. */
+.nezuko-call-composer {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+
+.nezuko-call-composer input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  background: #fff;
+  color: var(--ink, #111827);
+}
+
+.nezuko-call-composer input:focus-visible {
+  outline: 2px solid #2f6bff;
+  outline-offset: 1px;
+}
+
+.nezuko-call-composer button {
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: #fff;
+  background: #2f6bff;
+  cursor: pointer;
+}
+
+.nezuko-call-composer button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.nezuko-call-note.small {
+  margin: 12px 0 0;
+  font-size: 0.72rem;
+  color: #9ca3af;
+}
+
+@media (max-width: 420px) {
+  .nezuko-call-composer {
+    flex-direction: column;
+  }
+  .nezuko-call-composer button {
+    min-height: 42px;
+  }
+}

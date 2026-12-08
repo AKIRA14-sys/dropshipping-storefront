@@ -9,6 +9,7 @@ import { SiteFooter } from "@/components/layout/Footer";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { WhatsAppFloat } from "@/components/layout/WhatsAppFloat";
 import { NezukoWidget } from "@/components/assistant/NezukoWidget";
+import { NezukoInvitationHost } from "@/components/assistant/NezukoInvitationHost";
 import { CartDrawer } from "@/components/cart/CartDrawer";
 import { canIndexSite, storeDescription, storeName } from "@/config/store";
 import { getSiteUrl } from "@/lib/supabase/client";
@@ -65,6 +66,18 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
               <main id="main-content">{children}</main>
               <SiteFooter settings={storeSettings} />
               <WhatsAppFloat whatsappNumber={storeSettings.whatsappNumber} />
+              {/*
+                The invitation host is mounted here, at layout level, on purpose.
+                It must not live inside NezukoWidget: the widget is only mounted
+                while the chat panel is open, so an invitation owned by it never
+                fires for a customer who has not opened the chat.
+              */}
+              {storeSettings.aiAssistantEnabled && (
+                <NezukoInvitationHost
+                  assistantName={storeSettings.aiAssistantName}
+                  whatsappNumber={storeSettings.whatsappNumber}
+                />
+              )}
               {storeSettings.aiAssistantEnabled && (
                 <NezukoWidget
                   assistantName={storeSettings.aiAssistantName}

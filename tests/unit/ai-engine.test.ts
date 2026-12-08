@@ -308,14 +308,94 @@ describe("Fish Audio text-to-speech", () => {
     expect(result.reason).toMatch(/no voice selected/i);
   });
 
-  it("refuses the paid TTS model under the free-only policy", async () => {
+  it("refuses a paid TTS model under the free-only policy", async () => {
     process.env.FISH_API_KEY = "fish_test";
     process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "voice-ref-123";
-    process.env.FISH_TTS_MODEL = "s2.1-pro";
+    for (const paid of ["s3-pro", "s2.1-pro", "s2-pro"]) {
+      process.env.FISH_TTS_MODEL = paid;
+      const adapters = await loadAdapters();
+      const result = await adapters.synthesizeSpeech("Hello", { agent: "nezuko" });
+      expect(result.ok).toBe(false);
+      expect(result.code).toBe("paid_model_refused");
+      expect(result.reason).toMatch(/refusing paid TTS model/i);
+    }
+  });
+
+  it("accepts the free models Fish Audio currently serves", async () => {
+    process.env.FISH_API_KEY = "fish_test";
+    process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "voice-ref-123";
+    const adapters = await loadAdapters();
+    expect(adapters.isFreeFishModel("s3-pro-free")).toBe(true);
+    expect(adapters.isFreeFishModel("s2.1-pro-free")).toBe(true);
+    expect(adapters.isFreeFishModel("s3-pro")).toBe(false);
+    expect(adapters.DEFAULT_FISH_MODEL).toBe("s3-pro-free");
+  });
+
+  it("always sends an explicit model header, so Fish Audio cannot bill the paid fallback", async () => {
+    process.env.FISH_API_KEY = "fish_test";
+    process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "voice-ref-123";
+    delete process.env.FISH_TTS_MODEL;
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const adapters = await loadAdapters();
+    await adapters.synthesizeSpeech("Hello", { agent: "nezuko" });
+    const [, init] = fetchSpy.mock.calls[0];
+    const headers = (init as RequestInit).headers as Record<string, string>;
+    expect(headers.model).toBe("s3-pro-free");
+    expect(headers["Content-Type"]).toBe("application/json");
+  });
+
+  it("classifies Fish Audio failures without leaking the key", async () => {
+    process.env.FISH_API_KEY = "sk-fish-super-secret";
+    process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "voice-ref-123";
+
+    const cases: [number, string][] = [
+      [401, "bad_key"],
+      [402, "paid_model_refused"],
+      [404, "bad_voice"],
+      [429, "rate_limited"],
+      [503, "model_unavailable"],
+      [500, "upstream_error"],
+    ];
+    for (const [status, code] of cases) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ message: "denied", key: "sk-fish-super-secret" }), {
+            status,
+          }),
+        ),
+      );
+      const adapters = await loadAdapters();
+      const result = await adapters.synthesizeSpeech("Hello", { agent: "nezuko" });
+      expect(result.ok).toBe(false);
+      expect(result.code).toBe(code);
+      expect(result.reason).not.toContain("sk-fish-super-secret");
+      expect(result.reason).not.toContain("fish_test");
+    }
+  });
+
+  it("reports a timeout rather than hanging", async () => {
+    process.env.FISH_API_KEY = "fish_test";
+    process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "voice-ref-123";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(Object.assign(new Error("aborted"), { name: "AbortError" })),
+    );
     const adapters = await loadAdapters();
     const result = await adapters.synthesizeSpeech("Hello", { agent: "nezuko" });
-    expect(result.ok).toBe(false);
-    expect(result.reason).toMatch(/refusing paid TTS model/i);
+    expect(result.code).toBe("timeout");
+    expect(result.reason).toMatch(/timed out/i);
+  });
+
+  it("keeps the key out of the status payload", async () => {
+    process.env.FISH_API_KEY = "sk-fish-super-secret";
+    process.env.FISH_VOICE_NEZUKO_REFERENCE_ID = "9a9cf47702da476aa4629e2506d4a857";
+    const adapters = await loadAdapters();
+    const status = adapters.getFishStatus();
+    expect(JSON.stringify(status)).not.toContain("sk-fish-super-secret");
+    // The voice id is an identifier, not a credential, and is safe to report.
+    expect(status.voiceId).toBe("9a9cf47702da476aa4629e2506d4a857");
   });
 
   it("defaults to the free model and sends the right request", async () => {
@@ -331,7 +411,7 @@ describe("Fish Audio text-to-speech", () => {
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe("https://api.fish.audio/v1/tts");
     const headers = (init as RequestInit).headers as Record<string, string>;
-    expect(headers.model).toBe("s2.1-pro-free");
+    expect(headers.model).toBe("s3-pro-free");
     expect(headers.Authorization).toBe("Bearer fish_test");
     const body = JSON.parse(String((init as RequestInit).body));
     expect(body.reference_id).toBe("voice-ref-123");
