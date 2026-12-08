@@ -213,9 +213,12 @@ export function NezukoPanel({
     // Hand off to the layout-level invitation host, which owns the incoming-call
     // screen and its cooldowns. Only a confirmed save reaches this point, so the
     // invitation can never fire before onboarding genuinely completed.
-    if (saved?.onboarded) {
-      window.dispatchEvent(new CustomEvent(ONBOARDED_EVENT, { detail: { displayName: name } }));
-    }
+    //
+    // Deliberately not gated on `saved?.onboarded`: the server treats "onboarded"
+    // as having a name, a birthday or an interest. A shopper who typed only a
+    // name the server rejected would satisfy neither, and would then never be
+    // invited at all. A successful save is the real signal.
+    window.dispatchEvent(new CustomEvent(ONBOARDED_EVENT, { detail: { displayName: name } }));
   }
 
   /**

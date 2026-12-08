@@ -17,7 +17,10 @@
  *
  * Rules encoded here:
  *   1. Nothing is offered before the profile is saved (onboarded === true).
- *   2. The saved display name is resolved first, so the greeting can use it.
+ *   2. A missing display name is NOT a reason to stay silent. The first version
+ *      required a name to proceed, so a shopper who accepted a blanked name —
+ *      or who finished onboarding on a page where the panel had already
+ *      unmounted — got no invitation at all. The name only changes the greeting.
  *   3. The decision (pure) and the claim (write) are separate calls, so a
  *      suppressed invitation can never be recorded as shown or declined.
  *   4. One claim per page load, whatever React does with re-renders or StrictMode.
@@ -61,7 +64,6 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
   // One claim per page load, shared by every re-render and every mount.
   const claimedRef = useRef(false);
   const timerRef = useRef<number | null>(null);
-  const lastActiveRef = useRef(Date.now());
 
   const deviceToken = useCallback(() => readAssistantDeviceToken(), []);
 
@@ -83,6 +85,7 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
    *
    * `claimInvitationSlot()` is the only write on the "decided to offer" path;
    * `markCallInviteShown()` runs only once the screen is genuinely rendered.
+   * A name is optional: without one, NEZUKO greets the customer neutrally.
    */
   const offerInvitation = useCallback((name: string | null) => {
     if (name) setDisplayName(name);
@@ -103,12 +106,10 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
       if (cancelled || !ok || !json) return;
       const profile = json.profile as AiProfile | null;
       if (!profile?.onboarded) return;
-      const name = profile.displayName?.trim() ?? "";
-      if (!name) return;
       if (timerRef.current !== null) return;
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-        offerInvitation(name);
+        offerInvitation(profile.displayName?.trim() || null);
       }, INVITE_DELAY_MS);
     })();
     return () => {
@@ -129,10 +130,10 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
     const onOnboarded = (event: Event) => {
       const detail = (event as CustomEvent<OnboardedEventDetail>).detail;
       const name = String(detail?.displayName ?? "").trim();
-      if (!name) return;
-      setDisplayName(name);
-      // Let the chat paint its welcome message first.
-      window.setTimeout(() => offerInvitation(name), INVITE_DELAY_MS);
+      // Deliberately NOT gated on `name`: an empty or rejected name must still
+      // produce an invitation, because the storefront cannot know on this side
+      // whether the customer typed one.
+      window.setTimeout(() => offerInvitation(name || null), INVITE_DELAY_MS);
     };
 
     const onManual = (event: Event) => {
@@ -190,7 +191,6 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
 
   const close = useCallback(() => {
     setCallOpen(false);
-    lastActiveRef.current = Date.now();
   }, []);
 
   if (!callOpen) return null;
