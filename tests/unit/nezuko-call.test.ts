@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  DECLINE_COOLDOWN_MS,
   CALL_DISCLOSURE,
+  DECLINE_COOLDOWN_MS,
   markCallAnswered,
-  markCallOffered,
+  markCallDeclined,
   resetCallInvitation,
   shouldOfferCall,
 } from "@/lib/call-session";
@@ -24,7 +24,7 @@ describe("call invitation policy", () => {
 
   it("respects a decline for the cooldown period, then offers again", () => {
     const now = Date.now();
-    markCallOffered(now);
+    markCallDeclined(now);
     expect(shouldOfferCall(now + 1000)).toBe(false);
     expect(shouldOfferCall(now + DECLINE_COOLDOWN_MS - 1000)).toBe(false);
     // Cooldown elapsed.
@@ -40,7 +40,7 @@ describe("call invitation policy", () => {
 
   it("answering clears a previous decline", () => {
     const now = Date.now();
-    markCallOffered(now);
+    markCallDeclined(now);
     expect(shouldOfferCall(now + 1000)).toBe(false);
     markCallAnswered(now + 2000);
     // Now blocked by the "answered today" rule, not the decline.

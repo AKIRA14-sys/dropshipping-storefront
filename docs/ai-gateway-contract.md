@@ -103,7 +103,8 @@ The guarantee is structural, not a prompt:
 policy"` in the attempt log.
 3. `prefer: ["groq"]` cannot override it — there is no code path that calls a
    paid adapter.
-4. Fish Audio's adapter refuses any model other than `s2.1-pro-free` unless
+4. Fish Audio's adapter refuses any model that is not on the free tier
+   (`s3-pro-free`, or the previous generation's `s2.1-pro-free`) unless
    `AI_ALLOW_PAID=true`.
 5. No `models` fallback array containing paid IDs is ever sent to OpenRouter.
    `openrouter/free` alone falls back only to other free models.
@@ -191,7 +192,7 @@ POST /api/assistant/tts   { "text": "…", "agent": "nezuko" }
 → 200 audio/mpeg | 501 tts_unconfigured | 503 tts_no_voice | 503 tts_failed | 413 too long
 
 GET /api/assistant/tts
-→ { "available": boolean, "model": "s2.1-pro-free", "voiceConfigured": boolean }
+→ { "available": boolean, "model": "s3-pro-free", "voiceConfigured": boolean }
 ```
 
 ### 6.3 Diagnostics
@@ -256,15 +257,17 @@ different cost model.
 | :----------- | :---------------------------------------- |
 | Endpoint     | `POST https://api.fish.audio/v1/tts`      |
 | Auth         | `Authorization: Bearer $FISH_API_KEY`     |
-| Model header | `model: s2.1-pro-free`                    |
+| Model header | `model: s3-pro-free`                      |
 | Voice        | `reference_id` = the owner's chosen voice |
 | Format       | `mp3`, 128 kbps                           |
 
 Verified against <https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech>.
-The docs list `s2.1-pro-free` among valid `model` header values and note that an
-unrecognised value silently falls back to the **paid** `s3-pro` — which is exactly
-why the adapter validates the model string before sending and refuses anything
-other than `s2.1-pro-free`.
+The docs list `s3-pro-free` and `s2.1-pro-free` among valid `model` header values
+and note that an omitted or unrecognised value silently falls back to the **paid**
+`s3-pro`. NEXTVO therefore pins `s3-pro-free`, always sends the header, and refuses
+any non-free value — which is exactly why the adapter validates the model string
+before sending, and why `FISH_TTS_MODEL` must never be left blank in a way that
+could produce a paid request.
 
 ### Owner setup
 
@@ -319,7 +322,7 @@ infrastructure — which is also the better privacy position.
   details** to Gemini. `ai-context.ts` already builds prompts from catalogue and
   settings data only.
 - **OpenRouter `openrouter/free`** is free with a low daily cap.
-- **Fish Audio `s2.1-pro-free`** is free under fair use with no uptime guarantee.
+- **Fish Audio `s3-pro-free`** is free under fair use with no uptime guarantee.
 
 ---
 
@@ -358,7 +361,7 @@ GROQ_API_KEY=
 AI_ENABLE_GROQ=false
 
 FISH_API_KEY=
-FISH_TTS_MODEL=s2.1-pro-free
+FISH_TTS_MODEL=s3-pro-free
 FISH_VOICE_NEZUKO_REFERENCE_ID=
 FISH_VOICE_ZENITSU_REFERENCE_ID=
 

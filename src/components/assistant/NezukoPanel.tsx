@@ -5,8 +5,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Cake, Gift, Phone, Send, Sparkles, X } from "lucide-react";
-import { NezukoCall } from "@/components/assistant/NezukoCall";
-import { markCallAnswered, shouldOfferCall } from "@/lib/call-session";
+import {
+  MANUAL_CALL_EVENT,
+  ONBOARDED_EVENT,
+  VOICE_TURN_EVENT,
+} from "@/components/assistant/NezukoInvitationHost";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 import { verifyProducts } from "@/lib/catalog-browser";
@@ -82,8 +85,6 @@ export function NezukoPanel({
   const [editing, setEditing] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [addedSlug, setAddedSlug] = useState("");
-  const [callOpen, setCallOpen] = useState(false);
-  const [callOffered, setCallOffered] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const productSlug = useMemo(() => {
@@ -182,45 +183,6 @@ export function NezukoPanel({
     setSending(false);
   }
 
-  /**
-   * Voice-session bridge: sends one message through the same chat endpoint the
-   * text UI uses and returns only the reply text. Keeping this separate means
-   * the call UI cannot diverge from the chat UI's behaviour or validation.
-   */
-  const askNezuko = useCallback(
-    async (text: string): Promise<string | null> => {
-      const clean = text.trim().slice(0, 600);
-      if (!clean) return null;
-      const history: AiChatTurn[] = bubbles.slice(-8).map(({ role, content }) => ({ role, content }));
-      const { ok, json } = await post({
-        action: "chat",
-        message: clean,
-        history,
-        page: pathname ?? "/",
-        productSlug,
-      });
-      if (!ok || !json) {
-        setError("NEZUKO could not reply just now. Please use WhatsApp below.");
-        return null;
-      }
-      const reply = String(json.reply ?? "");
-      setBubbles((prev) => [
-        ...prev,
-        { id: `u-${Date.now()}`, role: "user", content: clean },
-        {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: reply,
-          products: (json.products as AiProductCard[]) ?? [],
-          handoff: Boolean(json.handoff),
-        },
-      ]);
-      if (json.credit) setCredit(json.credit as AiCredit);
-      return reply;
-    },
-    [bubbles, pathname, post, productSlug],
-  );
-
   async function saveOnboarding(values: OnboardingValues) {
     setSavingProfile(true);
     const { ok, json } = await post({ action: "save-profile", profile: values });
@@ -229,10 +191,14 @@ export function NezukoPanel({
       setError("Could not save your details. Please try again.");
       return;
     }
-    setProfile((json.profile as AiProfile) ?? null);
+    const saved = (json.profile as AiProfile) ?? null;
+    setProfile(saved);
     setCredit((json.credit as AiCredit) ?? null);
     setEditing(false);
-    const name = values.displayName.trim();
+    // The saved profile is the source of truth for the name — a rejected name is
+    // blanked server-side, and the greeting must not use a name we only guessed.
+    const name = (saved?.displayName ?? values.displayName).trim();
+
     setBubbles((prev) => [
       ...prev,
       {
@@ -243,7 +209,36 @@ export function NezukoPanel({
           : "Nice to meet you 👋 Ask me anything about delivery, Pay on Delivery, or what's in stock.",
       },
     ]);
+
+    // Hand off to the layout-level invitation host, which owns the incoming-call
+    // screen and its cooldowns. Only a confirmed save reaches this point, so the
+    // invitation can never fire before onboarding genuinely completed.
+    if (saved?.onboarded) {
+      window.dispatchEvent(new CustomEvent(ONBOARDED_EVENT, { detail: { displayName: name } }));
+    }
   }
+
+  /**
+   * Voice turns arrive from the invitation host, which owns the call UI. The
+   * panel only mirrors them into the visible thread when it happens to be open,
+   * so the transcript and the conversation never disagree.
+   */
+  useEffect(() => {
+    const onTurn = (event: Event) => {
+      const detail = (event as CustomEvent<{ role: "user" | "assistant"; content: string }>).detail;
+      if (!detail?.content) return;
+      setBubbles((prev) => [
+        ...prev,
+        {
+          id: `v-${detail.role}-${Date.now()}`,
+          role: detail.role,
+          content: detail.content,
+        },
+      ]);
+    };
+    window.addEventListener(VOICE_TURN_EVENT, onTurn);
+    return () => window.removeEventListener(VOICE_TURN_EVENT, onTurn);
+  }, []);
 
   async function openInbox() {
     setTab("inbox");
@@ -288,27 +283,11 @@ export function NezukoPanel({
     if (!added) setError("That item could not be added. Please open the product page.");
   }
 
-  // Invite a customer to the voice session once, after we know their name.
-  // The cooldown in call-session.ts respects a previous decline.
-  useEffect(() => {
-    if (callOffered || callOpen) return;
-    if (!ready || !profile?.onboarded || !profile.displayName) return;
-    setCallOffered(true);
-    if (shouldOfferCall()) setCallOpen(true);
-  }, [callOffered, callOpen, profile, ready]);
-
   const showOnboarding = ready && !editing && (!profile || !profile.onboarded);
   const showForm = showOnboarding || editing;
 
   return (
     <>
-      {callOpen && (
-        <NezukoCall
-          displayName={profile?.displayName ?? null}
-          onAsk={askNezuko}
-          onClose={() => setCallOpen(false)}
-        />
-      )}
       <div className="nezuko-panel" role="dialog" aria-label={`${assistantName} assistant`}>
         <header className="nezuko-head">
           <div className="nezuko-head-main">
@@ -328,8 +307,11 @@ export function NezukoPanel({
               type="button"
               className="nezuko-icon-btn nezuko-call-btn"
               onClick={() => {
-                markCallAnswered();
-                setCallOpen(true);
+                window.dispatchEvent(
+                  new CustomEvent(MANUAL_CALL_EVENT, {
+                    detail: { displayName: profile?.displayName ?? "" },
+                  }),
+                );
               }}
               aria-label="Talk to NEZUKO by voice"
               title="Voice chat"

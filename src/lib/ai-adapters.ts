@@ -474,103 +474,213 @@ export function adapterById(id: ProviderId): ProviderAdapter | undefined {
 /**
  * Fish Audio text-to-speech.
  *
- * Kept separate from the language-model router on purpose: these are different
- * concerns with different failure modes and different keys.
+ * Kept separate from the language-model router on purpose: different vendor,
+ * different key, different failure modes.
  *
- * The free developer model is `s2.1-pro-free`. `s2.1-pro` (paid) is never
- * selected automatically — if the free model is unavailable the caller gets an
- * error and the UI falls back to text, rather than incurring a charge.
+ * MODEL POLICY
+ * ------------
+ * Fish Audio's free developer-tier model is `s3-pro-free`, which is what the
+ * owner selected for NEXTVO. The paid `s3-pro` / `s2.1-pro` tiers are never
+ * selected automatically: the `model` header is always sent explicitly, because
+ * Fish Audio's API falls back to the *paid* `s3-pro` when the header is absent or
+ * unrecognised. A missing header would therefore silently bill the owner, which
+ * is exactly the failure mode this file exists to prevent.
  *
- * No voice id is hardcoded. `reference_id` must come from the owner's chosen
- * voice in the Fish Audio Voice Library.
+ * `s2.1-pro-free` is still accepted because it is the previous generation's free
+ * model and remains in Fish Audio's enum; it is only used when the owner asks for
+ * it explicitly.
+ *
+ * VOICES
+ * ------
+ * No voice id is invented here. `reference_id` comes from
+ * FISH_VOICE_NEZUKO_REFERENCE_ID (or the separate Zenitsu variable). The voice id
+ * is an identifier, not a credential, but the API key is never logged, returned,
+ * or included in any error message.
  */
+
+/** Free-tier models this integration will speak with. */
+export const FREE_FISH_MODELS = ["s3-pro-free", "s2.1-pro-free"] as const;
+
+/** The model used when FISH_TTS_MODEL is unset. */
+export const DEFAULT_FISH_MODEL = "s3-pro-free";
+
 export interface FishStatus {
   configured: boolean;
   model: string;
+  /** True when the configured model is on the free tier. */
+  freeModel: boolean;
   voiceConfigured: boolean;
+  /** Voice id for NEZUKO, or "" when unset. Never a secret. */
+  voiceId: string;
   keyFingerprint: string | null;
   baseUrl: string;
 }
 
-export function getFishStatus(): FishStatus {
-  const key = env("FISH_API_KEY");
-  return {
-    configured: Boolean(key),
-    model: env("FISH_TTS_MODEL") || "s2.1-pro-free",
-    voiceConfigured: Boolean(env("FISH_VOICE_NEZUKO_REFERENCE_ID")),
-    keyFingerprint: key ? fingerprintOf(key) : null,
-    baseUrl: "https://api.fish.audio/v1/tts",
-  };
+/**
+ * Fish Audio base URL. Overridable only so the TTS path can be exercised end to
+ * end against a local stub (the sandbox that builds this repo cannot reach
+ * api.fish.audio). Production must leave this unset.
+ */
+export function fishBaseUrl(): string {
+  return env("FISH_BASE_URL").replace(/\/+$/, "") || "https://api.fish.audio";
+}
+
+export function resolveFishModel(): string {
+  const requested = env("FISH_TTS_MODEL").trim();
+  return requested || DEFAULT_FISH_MODEL;
+}
+
+export function isFreeFishModel(model: string): boolean {
+  return (FREE_FISH_MODELS as readonly string[]).includes(model);
 }
 
 /** Voice per agent, so NEZUKO and Zenitsu can sound different. */
 export function fishVoiceFor(agent: "nezuko" | "zenitsu"): string {
-  return agent === "zenitsu" ? env("FISH_VOICE_ZENITSU_REFERENCE_ID") : env("FISH_VOICE_NEZUKO_REFERENCE_ID");
+  const raw =
+    agent === "zenitsu" ? env("FISH_VOICE_ZENITSU_REFERENCE_ID") : env("FISH_VOICE_NEZUKO_REFERENCE_ID");
+  return raw.trim();
 }
+
+export function getFishStatus(): FishStatus {
+  const key = env("FISH_API_KEY");
+  const model = resolveFishModel();
+  const voiceId = fishVoiceFor("nezuko");
+  return {
+    configured: Boolean(key),
+    model,
+    freeModel: isFreeFishModel(model),
+    voiceConfigured: Boolean(voiceId),
+    voiceId,
+    keyFingerprint: key ? fingerprintOf(key) : null,
+    baseUrl: `${fishBaseUrl()}/v1/tts`,
+  };
+}
+
+export type TtsErrorCode =
+  | "ok"
+  | "unconfigured"
+  | "no_voice"
+  | "paid_model_refused"
+  | "empty_text"
+  | "bad_voice"
+  | "bad_key"
+  | "model_unavailable"
+  | "rate_limited"
+  | "upstream_error"
+  | "timeout"
+  | "network";
 
 export interface TtsResult {
   ok: boolean;
   audio: ArrayBuffer | null;
   contentType: string;
   reason: string;
+  /** Machine-readable failure class so the route can pick a status code. */
+  code: TtsErrorCode;
   latencyMs: number;
+  model: string;
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  opus: "audio/ogg",
+};
+
+/** Maps an HTTP status from Fish Audio onto a failure class. */
+export function classifyFishStatus(status: number): TtsErrorCode {
+  if (status === 401 || status === 403) return "bad_key";
+  if (status === 402) return "paid_model_refused";
+  if (status === 404) return "bad_voice";
+  if (status === 429) return "rate_limited";
+  if (status === 503) return "model_unavailable";
+  return "upstream_error";
+}
+
+/** A customer-facing sentence per failure class. Never contains the key. */
+export function describeTtsFailure(code: TtsErrorCode): string {
+  switch (code) {
+    case "unconfigured":
+      return "Voice is not switched on yet.";
+    case "no_voice":
+      return "No NEZUKO voice has been chosen yet.";
+    case "paid_model_refused":
+      return "That voice model is not free, so it was not used.";
+    case "bad_voice":
+      return "The selected NEZUKO voice could not be found.";
+    case "bad_key":
+      return "The voice service rejected our key.";
+    case "model_unavailable":
+      return "The free voice model is busy right now.";
+    case "rate_limited":
+      return "The voice service is receiving too many requests.";
+    case "timeout":
+      return "The voice service took too long to answer.";
+    case "empty_text":
+      return "There was nothing to say.";
+    case "network":
+      return "The voice service could not be reached.";
+    default:
+      return "Voice is temporarily unavailable.";
+  }
 }
 
 export async function synthesizeSpeech(
   text: string,
-  options: { agent: "nezuko" | "zenitsu"; format?: "mp3" | "wav"; timeoutMs?: number } = { agent: "nezuko" },
+  options: { agent: "nezuko" | "zenitsu"; format?: "mp3" | "wav"; timeoutMs?: number } = {
+    agent: "nezuko",
+  },
 ): Promise<TtsResult> {
   const started = Date.now();
   const apiKey = env("FISH_API_KEY");
   const voice = fishVoiceFor(options.agent);
-  const model = env("FISH_TTS_MODEL") || "s2.1-pro-free";
+  const model = resolveFishModel();
+  const format = options.format ?? "mp3";
 
-  if (!apiKey) {
-    return {
-      ok: false,
-      audio: null,
-      contentType: "",
-      reason: "FISH_API_KEY is not configured.",
-      latencyMs: 0,
-    };
-  }
+  const fail = (code: TtsErrorCode, reason: string, latencyMs = 0): TtsResult => ({
+    ok: false,
+    audio: null,
+    contentType: "",
+    reason,
+    code,
+    latencyMs,
+    model,
+  });
+
+  if (!apiKey) return fail("unconfigured", "FISH_API_KEY is not configured.");
   if (!voice) {
-    return {
-      ok: false,
-      audio: null,
-      contentType: "",
-      reason: `No voice selected for ${options.agent}. Set FISH_VOICE_${options.agent.toUpperCase()}_REFERENCE_ID.`,
-      latencyMs: 0,
-    };
+    return fail(
+      "no_voice",
+      `No voice selected for ${options.agent}. Set FISH_VOICE_${options.agent.toUpperCase()}_REFERENCE_ID.`,
+    );
   }
-  if (model !== "s2.1-pro-free" && env("AI_ALLOW_PAID") !== "true") {
-    return {
-      ok: false,
-      audio: null,
-      contentType: "",
-      reason: `Refusing paid TTS model "${model}" under the free-only policy.`,
-      latencyMs: 0,
-    };
+  // Hard free-only block. Without this a typo'd model name would reach Fish
+  // Audio, be rejected, and their API would quietly bill the paid fallback.
+  if (!isFreeFishModel(model) && env("AI_ALLOW_PAID") !== "true") {
+    return fail(
+      "paid_model_refused",
+      `Refusing paid TTS model "${model}" under the free-only policy. Use ${DEFAULT_FISH_MODEL}.`,
+    );
   }
+
   const safeText = text.trim().slice(0, 1200);
-  if (!safeText) {
-    return { ok: false, audio: null, contentType: "", reason: "Nothing to speak.", latencyMs: 0 };
-  }
+  if (!safeText) return fail("empty_text", "Nothing to speak.");
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
   try {
-    const response = await fetch("https://api.fish.audio/v1/tts", {
+    const response = await fetch(`${fishBaseUrl()}/v1/tts`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        // Sent explicitly and always: see MODEL POLICY above.
         model,
       },
       body: JSON.stringify({
         text: safeText,
         reference_id: voice,
-        format: options.format ?? "mp3",
+        format,
         mp3_bitrate: 128,
         chunk_length: 200,
         normalize: true,
@@ -581,37 +691,41 @@ export async function synthesizeSpeech(
 
     const latencyMs = Date.now() - started;
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.error("[tts:fish] failed", response.status, model);
-      return {
-        ok: false,
-        audio: null,
-        contentType: "",
-        reason: `Fish Audio HTTP ${response.status}: ${detail.replace(/\s+/g, " ").slice(0, 140)}`,
+      // The response body can echo the request; scrub anything key-shaped
+      // before it can reach a log line or an API response.
+      const detail = (await response.text().catch(() => ""))
+        .replace(/sk-[A-Za-z0-9_-]+/g, "[redacted]")
+        .replace(/Bearer\s+\S+/gi, "[redacted]")
+        .replace(/\s+/g, " ")
+        .slice(0, 160);
+      const code = classifyFishStatus(response.status);
+      console.error("[tts:fish]", response.status, code, model);
+      return fail(
+        code,
+        `${describeTtsFailure(code)} (HTTP ${response.status}${detail ? `: ${detail}` : ""})`,
         latencyMs,
-      };
+      );
     }
+
     const audio = await response.arrayBuffer();
     if (audio.byteLength === 0) {
-      return { ok: false, audio: null, contentType: "", reason: "Fish Audio returned no audio.", latencyMs };
+      return fail("upstream_error", "Fish Audio returned no audio.", latencyMs);
     }
     return {
       ok: true,
       audio,
-      contentType: options.format === "wav" ? "audio/wav" : "audio/mpeg",
+      contentType: CONTENT_TYPES[format] ?? "audio/mpeg",
       reason: "ok",
+      code: "ok",
       latencyMs,
+      model,
     };
   } catch (error) {
     const latencyMs = Date.now() - started;
     const aborted = error instanceof Error && error.name === "AbortError";
-    return {
-      ok: false,
-      audio: null,
-      contentType: "",
-      reason: aborted ? "Fish Audio timed out." : "Network error reaching Fish Audio.",
-      latencyMs,
-    };
+    return aborted
+      ? fail("timeout", "Fish Audio timed out.", latencyMs)
+      : fail("network", "Network error reaching Fish Audio.", latencyMs);
   } finally {
     clearTimeout(timeout);
   }
@@ -640,7 +754,7 @@ export async function verifyFishKey(): Promise<FishKeyCheck> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch("https://api.fish.audio/apikey/self", {
+    const response = await fetch(`${fishBaseUrl()}/apikey/self`, {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
       signal: controller.signal,
     });
@@ -702,7 +816,7 @@ export async function listFishVoices(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch(`https://api.fish.audio/model?${params.toString()}`, {
+    const response = await fetch(`${fishBaseUrl()}/model?${params.toString()}`, {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
       signal: controller.signal,
     });
