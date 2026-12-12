@@ -23,6 +23,7 @@ export function FeaturedProducts({ products }: { products: Product[] }) {
             products={products}
             className="app-product-grid home-carousel-product-grid"
             showPurchaseAction={true}
+            floatProducts
           />
         </HomeProductCarousel>
       </div>

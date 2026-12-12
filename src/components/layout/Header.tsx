@@ -141,6 +141,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
             href="/cart"
             onClick={handleCartClick}
             aria-label={`Cart, ${itemCount} items`}
+            data-cart-bump
           >
             <ShoppingBag size={19} strokeWidth={1.9} />
             <span>Cart</span>

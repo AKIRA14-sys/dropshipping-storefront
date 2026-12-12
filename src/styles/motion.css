@@ -1,0 +1,528 @@
+/* ==========================================================================
+   NEXTVO Motion System — Stage 1 (reusable)
+   --------------------------------------------------------------------------
+   The single place for storefront animation. Every effect below is pure CSS
+   transform/opacity work — no WebGL, no Three.js, no animation libraries.
+   Follows docs/design-system.md §8.
+
+   Structure
+     1. Timing + easing tokens
+     2. Keyframes (shared)
+     3. Hero + promo banner entrance staging
+     4. Floating featured products (hero / featured / new arrivals / promos)
+     5. Shop Now CTA system
+     6. Product image crossfade (PDP gallery + variant switching)
+     7. Variant colour indicator
+     8. Add-to-cart feedback (button pop, cart bump, flying thumbnail)
+     9. ScrollReveal tuning + nav feedback
+
+   Reduced motion: every animation is declared inside
+   `@media (prefers-reduced-motion: no-preference)` only, so the default
+   (no-preference absent) stylesheet already renders every finished frame.
+   Nothing to cancel, nothing can get stuck mid-flight.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Timing + easing tokens
+   -------------------------------------------------------------------------- */
+:root {
+  --motion-press: 90ms;
+  --motion-fast: 150ms;
+  --motion-out: 120ms;
+  --motion-panel: 200ms;
+  --motion-reveal: 420ms;
+  --motion-entrance: 520ms;
+  --motion-photo-in: 450ms;
+  --motion-photo-out: 450ms;
+  --motion-hero: 1100ms;
+  --motion-float-loop: 7s;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+/* --------------------------------------------------------------------------
+   2. Keyframes
+   -------------------------------------------------------------------------- */
+@keyframes nx-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nx-badge-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nx-photo-settle {
+  from {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-arrow-nudge {
+  from {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes nx-float-drift {
+  from {
+    transform: translate3d(0, 0, 0) rotateX(1.5deg) rotateY(-2deg);
+  }
+  to {
+    transform: translate3d(0, -7px, 0) rotateX(-1deg) rotateY(2deg);
+  }
+}
+
+@keyframes nx-swatch-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-chip-select {
+  from {
+    transform: scale(0.97);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-gallery-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-gallery-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes nx-cart-bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.18);
+  }
+  70% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-added-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nx-promo-bg-drift {
+  from {
+    transform: scale(1.06) translate3d(-0.6%, 0, 0);
+  }
+  to {
+    transform: scale(1.06) translate3d(0.6%, -0.6%, 0);
+  }
+}
+
+@keyframes nx-nav-pop {
+  from {
+    transform: scale(0.86);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. Hero + promo banner entrance staging
+   Headline slides in, copy follows, badges pop into position, CTAs arrive
+   last. Content comes from existing markup/data only.
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .retail-hero-copy .retail-badge-pill {
+    animation: nx-badge-in var(--motion-entrance) var(--ease-out) both;
+  }
+
+  .retail-hero-copy h1 {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 80ms both;
+  }
+
+  .retail-hero-copy > p {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 160ms both;
+  }
+
+  .retail-hero-copy .home-hero-actions {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 240ms both;
+  }
+
+  .retail-hero-copy .retail-hero-tags {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 320ms both;
+  }
+
+  /* Hero photo settle: mosaic + spotlight panel, 1.05 → 1 like the design
+     system hero entrance. One-shot, then static forever. */
+  .retail-hero-mosaic .retail-mosaic-card {
+    animation: nx-photo-settle var(--motion-hero) var(--ease-out) both;
+  }
+
+  .retail-hero-mosaic .retail-mosaic-card:nth-child(2) {
+    animation-delay: 90ms;
+  }
+
+  .retail-hero-mosaic .retail-mosaic-card:nth-child(3) {
+    animation-delay: 180ms;
+  }
+
+  .retail-hero-mosaic .retail-mosaic-card:nth-child(4) {
+    animation-delay: 270ms;
+  }
+
+  /* Generic promotional banner staging (data-driven cards). */
+  .promo-reveal {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) both;
+  }
+
+  .promo-reveal .eyebrow,
+  .promo-reveal .retail-promo-kicker,
+  .promo-reveal .first-orders-pill {
+    animation: nx-badge-in var(--motion-entrance) var(--ease-out) both;
+  }
+
+  .promo-reveal h2 {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 70ms both;
+  }
+
+  .promo-reveal p {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 140ms both;
+  }
+
+  .promo-reveal .button,
+  .promo-reveal .retail-promo-cta {
+    animation: nx-fade-rise var(--motion-entrance) var(--ease-out) 220ms both;
+  }
+
+  /* Sibling promo cards stagger automatically (nth-child, no JS). */
+  .promotion-card:nth-child(2).promo-reveal {
+    animation-delay: 90ms;
+  }
+
+  .promotion-card:nth-child(3).promo-reveal {
+    animation-delay: 180ms;
+  }
+
+  .retail-side-promo:nth-child(2).promo-reveal {
+    animation-delay: 110ms;
+  }
+
+  /* Background elements move subtly: the promo photograph drifts slowly
+     underneath its copy. Transform only, paused when off-screen via the
+     section's in-view gate where available. */
+  .promotion-card .promotion-image > img,
+  .promotion-card .promotion-image > span > img {
+    animation: nx-promo-bg-drift 16s ease-in-out infinite alternate;
+    will-change: transform;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   4. Floating featured products — selected sections only
+   Applied through a `.float-products` grid wrapper (hero spotlight, featured
+   picks, new arrivals, promotional product rails). Ordinary catalogue grids
+   deliberately do NOT carry the class, so catalogue cards stay clean.
+   -------------------------------------------------------------------------- */
+.float-products .product-card {
+  border-radius: 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* One-shot entrance: photo settles from 1.05 with a soft depth shadow. */
+  .float-products .product-card {
+    animation: nx-photo-settle 700ms var(--ease-out) both;
+  }
+
+  .float-products .product-card:nth-child(2) {
+    animation-delay: 70ms;
+  }
+
+  .float-products .product-card:nth-child(3) {
+    animation-delay: 140ms;
+  }
+
+  .float-products .product-card:nth-child(4) {
+    animation-delay: 210ms;
+  }
+
+  .float-products .product-card:nth-child(5) {
+    animation-delay: 280ms;
+  }
+
+  .float-products .product-card:nth-child(6) {
+    animation-delay: 350ms;
+  }
+
+  .float-products .product-card:nth-child(7) {
+    animation-delay: 420ms;
+  }
+
+  .float-products .product-card:nth-child(8) {
+    animation-delay: 490ms;
+  }
+
+  /* Gentle float: the product photo drifts over its tile with a slow
+     rotate3d wobble inside a perspective frame — a 2D-based 3D illusion.
+     Runs ONLY while the section is near the viewport (`.is-motion-inview`,
+     toggled by MotionRuntime's IntersectionObserver) and stops entirely for
+     reduced-motion users. */
+  .float-products .product-image-wrap {
+    perspective: 900px;
+    border-radius: 16px;
+    transition: box-shadow var(--motion-panel) var(--ease-standard);
+  }
+
+  .float-products.is-motion-inview .product-image-link {
+    animation: nx-float-drift var(--motion-float-loop) ease-in-out infinite alternate;
+    will-change: transform;
+  }
+
+  .float-products.is-motion-inview .product-card:nth-child(2n) .product-image-link {
+    animation-delay: -1.7s;
+    animation-duration: 8.2s;
+  }
+
+  .float-products.is-motion-inview .product-card:nth-child(3n) .product-image-link {
+    animation-delay: -3.1s;
+    animation-duration: 6.4s;
+  }
+
+  .float-products.is-motion-inview .product-card:nth-child(4n) .product-image-link {
+    animation-delay: -4.6s;
+    animation-duration: 7.6s;
+  }
+
+  /* Depth shadow under floating photos. */
+  .float-products .product-image-link {
+    border-radius: 16px;
+    box-shadow: 0 22px 48px rgba(15, 23, 42, 0.14);
+  }
+
+  /* Pointer devices: hovering lifts the photo and stills its drift. */
+  @media (hover: hover) {
+    .float-products .product-image-link:hover {
+      animation-play-state: paused;
+      transform: translateY(-5px);
+      box-shadow: 0 30px 56px rgba(15, 23, 42, 0.18);
+    }
+
+    .float-products .product-image-link {
+      transition:
+        transform var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Shop Now CTA system
+   Consistent entrance + arrow + hover + press for hero and promo CTAs.
+   Navigation is never delayed by the animation.
+   -------------------------------------------------------------------------- */
+.shop-now-cta svg,
+.retail-cta-primary svg,
+.retail-promo-cta svg {
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+@media (hover: hover) {
+  .shop-now-cta:hover svg,
+  .retail-cta-primary:hover svg,
+  .retail-promo-cta:hover svg {
+    transform: translateX(4px);
+    transition-duration: var(--motion-fast);
+  }
+}
+
+.shop-now-cta:active,
+.retail-cta-primary:active,
+.retail-promo-cta:active {
+  transform: scale(0.97);
+  transition: transform var(--motion-press) var(--ease-standard);
+}
+
+.shop-now-cta:focus-visible,
+.retail-cta-primary:focus-visible {
+  outline: 2px solid var(--retail-accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* One gentle nudge after arrival so the CTA reads as interactive. */
+  .retail-hero-copy .home-hero-actions .retail-cta-primary svg,
+  .promo-reveal .retail-promo-cta svg,
+  .promo-reveal .button svg {
+    animation: nx-arrow-nudge 900ms var(--ease-standard) 900ms both;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   6. Product image crossfade (PDP gallery, thumbnails, variant switches)
+   Two stacked layers: the outgoing frame fades/scales out while the incoming
+   one settles in from 1.02. Containers keep a stable aspect ratio so there is
+   zero layout shift. Swipe still works (48px threshold in ProductGallery).
+   -------------------------------------------------------------------------- */
+.detail-image {
+  position: relative;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .detail-product-img {
+    animation: nx-gallery-in var(--motion-photo-in) var(--ease-out) both;
+  }
+
+  .detail-product-img.is-leaving {
+    z-index: 2;
+    pointer-events: none;
+    animation: nx-gallery-out var(--motion-photo-out) var(--ease-standard) both;
+  }
+
+  .gallery-thumbnails button {
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      transform var(--motion-fast) var(--ease-standard);
+  }
+
+  .gallery-thumbnails button.is-active,
+  .gallery-thumbnails button[aria-current="true"],
+  .gallery-thumbnails button.active {
+    transform: translateY(-2px);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   7. Variant colour indicator
+   The selected swatch/chip animates its indicator only — never the product
+   photograph itself (no CSS colour filters on product imagery). Selection,
+   stock validation and cart wiring stay in variant-selection.ts.
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .variant-chip {
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      background var(--motion-fast) var(--ease-standard),
+      box-shadow var(--motion-fast) var(--ease-standard),
+      transform var(--motion-press) var(--ease-standard);
+  }
+
+  .variant-chip:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .variant-chip.is-selected {
+    animation: nx-chip-select 260ms var(--ease-out) both;
+  }
+
+  .variant-chip.is-selected .variant-swatch {
+    animation: nx-swatch-pop 320ms var(--ease-spring) both;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   8. Add-to-cart feedback
+   Button pops on success, cart icons bump, and (via MotionRuntime) a small
+   product thumbnail travels toward the cart. The flying thumbnail is plain
+   CSS transition work created once per add — no animation loop.
+   -------------------------------------------------------------------------- */
+.cart-fly-img {
+  position: fixed;
+  z-index: 400;
+  border-radius: 12px;
+  object-fit: cover;
+  pointer-events: none;
+  box-shadow: 0 18px 30px rgba(15, 23, 42, 0.28);
+  transition:
+    transform 620ms var(--ease-standard),
+    opacity 620ms var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .add-button.is-added {
+    animation: nx-added-pop 420ms var(--ease-spring) both;
+  }
+
+  .is-cart-bumping {
+    animation: nx-cart-bump 640ms var(--ease-spring) both;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   9. ScrollReveal tuning + navigation feedback
+   -------------------------------------------------------------------------- */
+.scroll-reveal {
+  transition:
+    opacity var(--motion-reveal) var(--ease-out),
+    transform var(--motion-reveal) var(--ease-out);
+}
+
+.scroll-reveal.is-pending:not(.is-visible) {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bottom-nav-item.is-active .bottom-nav-icon-wrap {
+    animation: nx-nav-pop 300ms var(--ease-spring) both;
+  }
+}

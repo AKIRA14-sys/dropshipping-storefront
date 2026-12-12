@@ -11,6 +11,7 @@ export function ProductCollectionSection({
   href,
   linkLabel,
   variant = "grid",
+  floatProducts = false,
 }: {
   title: string;
   eyebrow: string;
@@ -18,6 +19,8 @@ export function ProductCollectionSection({
   href: string;
   linkLabel: string;
   variant?: "grid" | "carousel";
+  /** Stage 1 motion: float the tiles (new arrivals only; best sellers stay clean). */
+  floatProducts?: boolean;
 }) {
   if (!products.length) return null;
   return (
@@ -38,10 +41,11 @@ export function ProductCollectionSection({
               products={products}
               className="home-carousel-product-grid"
               showPurchaseAction={true}
+              floatProducts={floatProducts}
             />
           </HomeProductCarousel>
         ) : (
-          <ProductGrid products={products} />
+          <ProductGrid products={products} floatProducts={floatProducts} />
         )}
       </div>
     </section>

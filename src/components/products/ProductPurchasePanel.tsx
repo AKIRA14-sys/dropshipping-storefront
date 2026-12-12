@@ -32,6 +32,7 @@ import {
   variantSummary,
   type VariantOptions,
 } from "@/lib/variant-selection";
+import { VARIANT_COLOUR_CHANGE_EVENT, type VariantColourChangeDetail } from "@/lib/variant-image";
 import type { Product, ProductVariant } from "@/types/product";
 import type { PaymentPlan, PromoRuntimeState, StoreSettings } from "@/types/store-settings";
 import { formatPrice } from "@/lib/utils";
@@ -135,6 +136,20 @@ export function ProductPurchasePanel({
     setAddBlocked(null);
     // Clear the error flag for any group the customer has now answered.
     setInvalidKeys((current) => current.filter((key) => !next[key]?.trim()));
+    // Stage 1 Part 4D — announce colour choices so the gallery can glide to a
+    // genuine image of that colour when one exists. Purely presentational:
+    // selection state, stock validation and the cart payload are untouched.
+    for (const group of groups) {
+      if (!group.isColour) continue;
+      const value = next[group.key]?.trim();
+      if (value && value !== options[group.key]?.trim()) {
+        window.dispatchEvent(
+          new CustomEvent<VariantColourChangeDetail>(VARIANT_COLOUR_CHANGE_EVENT, {
+            detail: { colourValue: value },
+          }),
+        );
+      }
+    }
   }
 
   async function handleQuickCheckout(plan: PaymentPlan) {

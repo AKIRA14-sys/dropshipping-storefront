@@ -1,35 +1,82 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import { ChevronLeft, ChevronRight, ImageOff, Maximize2, X } from "lucide-react";
 import { isOptimizableImageSrc } from "@/lib/utils";
+import {
+  matchColourImage,
+  VARIANT_COLOUR_CHANGE_EVENT,
+  type VariantColourChangeDetail,
+} from "@/lib/variant-image";
 import type { Product } from "@/types/product";
 
 export function ProductGallery({ product }: { product: Product }) {
-  const galleryFallbackUrl =
-    product.image_url && product.image_url !== product.card_image_url ? product.image_url : null;
-  const images = product.images.length
-    ? product.images
-    : galleryFallbackUrl
-      ? [{ id: product.id, image_url: galleryFallbackUrl, alt_text: product.name, sort_order: 0 }]
-      : [];
+  const images = useMemo(() => {
+    const galleryFallbackUrl =
+      product.image_url && product.image_url !== product.card_image_url ? product.image_url : null;
+    return product.images.length
+      ? product.images
+      : galleryFallbackUrl
+        ? [{ id: product.id, image_url: galleryFallbackUrl, alt_text: product.name, sort_order: 0 }]
+        : [];
+  }, [product]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [leaving, setLeaving] = useState<{ image: (typeof images)[number]; key: number } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyOpen = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const transitionKey = useRef(0);
+  const leavingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const image = images[Math.min(activeIndex, Math.max(images.length - 1, 0))];
   const imageCount = images.length;
 
+  /**
+   * Crossfade navigation: the outgoing frame fades/scales away over the
+   * incoming one (styles in src/styles/motion.css §6). Under reduced motion
+   * the layers simply swap.
+   */
   const showImage = useCallback(
     (index: number) => {
       if (imageCount === 0) return;
-      setActiveIndex((index + imageCount) % imageCount);
+      const next = ((index % imageCount) + imageCount) % imageCount;
+      if (next === activeIndex) return;
+      const outgoing = images[Math.min(activeIndex, Math.max(images.length - 1, 0))];
+      if (outgoing) {
+        transitionKey.current += 1;
+        setLeaving({ image: outgoing, key: transitionKey.current });
+        if (leavingTimer.current) clearTimeout(leavingTimer.current);
+        leavingTimer.current = setTimeout(() => setLeaving(null), 500);
+      }
+      setActiveIndex(next);
     },
-    [imageCount],
+    [imageCount, images, activeIndex],
   );
+
+  useEffect(() => {
+    return () => {
+      if (leavingTimer.current) clearTimeout(leavingTimer.current);
+    };
+  }, []);
+
+  /**
+   * Automatic colour-variant image switching (Stage 1 Part 4D): when the
+   * purchase panel reports a colour choice and one of this product's genuine
+   * images depicts that colour (matched through alt text — see
+   * lib/variant-image.ts), glide to it. When the data has no such image the
+   * gallery keeps its current photo: never fabricated, never CSS-filtered.
+   */
+  useEffect(() => {
+    function onColourChange(event: Event) {
+      const detail = (event as CustomEvent<VariantColourChangeDetail>).detail;
+      const match = matchColourImage(images, detail?.colourValue ?? null, product.name);
+      if (match !== null) showImage(match);
+    }
+    window.addEventListener(VARIANT_COLOUR_CHANGE_EVENT, onColourChange);
+    return () => window.removeEventListener(VARIANT_COLOUR_CHANGE_EVENT, onColourChange);
+  }, [images, product.name, showImage]);
 
   function onTouchStart(event: TouchEvent<HTMLDivElement>) {
     const touch = event.changedTouches[0];
@@ -110,6 +157,17 @@ export function ProductGallery({ product }: { product: Product }) {
           className="detail-product-img"
           unoptimized={!optimizable}
         />
+        {leaving && (
+          <Image
+            key={leaving.key}
+            src={leaving.image.image_url}
+            alt=""
+            fill
+            sizes="(max-width: 760px) 100vw, 55vw"
+            className="detail-product-img is-leaving"
+            unoptimized={!isOptimizableImageSrc(leaving.image.image_url)}
+          />
+        )}
         <button
           ref={zoomButtonRef}
           className="gallery-zoom"
@@ -142,7 +200,7 @@ export function ProductGallery({ product }: { product: Product }) {
               className={index === activeIndex ? "active" : ""}
               aria-label={`Show image ${index + 1}: ${item.alt_text}`}
               aria-pressed={index === activeIndex}
-              onClick={() => setActiveIndex(index)}
+              onClick={() => showImage(index)}
             >
               <Image
                 src={item.image_url}

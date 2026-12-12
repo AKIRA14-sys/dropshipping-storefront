@@ -11,12 +11,15 @@ import { WhatsAppFloat } from "@/components/layout/WhatsAppFloat";
 import { NezukoWidget } from "@/components/assistant/NezukoWidget";
 import { NezukoInvitationHost } from "@/components/assistant/NezukoInvitationHost";
 import { CartDrawer } from "@/components/cart/CartDrawer";
+import { MotionRuntime } from "@/components/motion/MotionRuntime";
 import { canIndexSite, storeDescription, storeName } from "@/config/store";
 import { getSiteUrl } from "@/lib/supabase/client";
 import { getCategories } from "@/lib/categories";
 import { getStoreSettings } from "@/lib/store-settings-server";
 import "./storefront.css";
 import "./retail-theme.css";
+import "../styles/motion.css";
+import "../styles/stage1-polish.css";
 
 const indexingEnabled = canIndexSite();
 const baseUrl = getSiteUrl();
@@ -92,6 +95,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
               )}
               <MobileBottomNav />
               <CartDrawer />
+              <MotionRuntime />
             </CartProvider>
           </WishlistProvider>
         </AuthProvider>

@@ -37,7 +37,7 @@ export function Hero({
               Ibadan, and your choice of <strong>Pay Now</strong> or <strong>Pay on Delivery</strong>.
             </p>
             <div className="home-hero-actions">
-              <Link className="button button-dark retail-cta-primary" href="/shop">
+              <Link className="button button-dark retail-cta-primary shop-now-cta" href="/shop">
                 Shop All Products <ArrowRight size={16} />
               </Link>
               <Link className="button button-outline retail-cta-secondary" href="/track">
@@ -72,7 +72,7 @@ export function Hero({
         </div>
 
         <div className="retail-hero-side">
-          <Link href="/offers" className="retail-side-promo retail-side-promo-deals">
+          <Link href="/offers" className="retail-side-promo retail-side-promo-deals promo-reveal">
             <div>
               <span className="retail-promo-kicker">
                 <Flame size={13} aria-hidden="true" /> DEALS &amp; MARKDOWNS
@@ -85,7 +85,7 @@ export function Hero({
             </span>
           </Link>
 
-          <Link href="/new-arrivals" className="retail-side-promo retail-side-promo-new">
+          <Link href="/new-arrivals" className="retail-side-promo retail-side-promo-new promo-reveal">
             <div>
               <span className="retail-promo-kicker">
                 <Sparkles size={13} aria-hidden="true" /> JUST IN IBADAN
@@ -157,7 +157,7 @@ export function Hero({
           </div>
         </div>
         {products.length ? (
-          <ProductGrid products={products.slice(0, 8)} className="spotlight-rail" />
+          <ProductGrid products={products.slice(0, 8)} className="spotlight-rail" floatProducts />
         ) : (
           <CatalogEmptyState state={catalogState} compact />
         )}
