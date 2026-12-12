@@ -7,7 +7,7 @@ export function FirstOrdersBanner({ promo }: { promo: PromoRuntimeState }) {
 
   return (
     <section className="section-wrap first-orders-promo-wrap" aria-label="First 20 orders special offer">
-      <div className="first-orders-promo-banner">
+      <div className="first-orders-promo-banner promo-reveal">
         <div className="first-orders-promo-main">
           <span className="first-orders-pill">
             <Sparkles size={13} aria-hidden="true" /> FIRST {promo.limit} ORDERS OFFER ·{" "}
@@ -37,7 +37,7 @@ export function FirstOrdersBanner({ promo }: { promo: PromoRuntimeState }) {
               </span>
             )}
           </div>
-          <Link href="/shop" className="button button-dark">
+          <Link href="/shop" className="button button-dark shop-now-cta">
             Claim Offer Now
           </Link>
         </div>

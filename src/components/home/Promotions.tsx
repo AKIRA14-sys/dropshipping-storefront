@@ -23,7 +23,7 @@ export function Promotions({ promotions }: { promotions: StorePromotion[] }) {
   return (
     <section className="promotion-section section-wrap" aria-label="Store promotions">
       {promotions.map((promotion) => (
-        <article className="promotion-card" key={promotion.id}>
+        <article className="promotion-card promo-reveal" key={promotion.id}>
           {promotion.image_url && (
             <div className="promotion-image">
               <Image
@@ -39,7 +39,7 @@ export function Promotions({ promotions }: { promotions: StorePromotion[] }) {
             <span className="eyebrow">FROM THE STORE</span>
             <h2>{promotion.title}</h2>
             <p>{promotion.description}</p>
-            <Link className="button button-dark" href={safeInternalUrl(promotion.cta_url)}>
+            <Link className="button button-dark shop-now-cta" href={safeInternalUrl(promotion.cta_url)}>
               {promotion.cta_label || "Explore"} <ArrowRight size={16} />
             </Link>
           </div>

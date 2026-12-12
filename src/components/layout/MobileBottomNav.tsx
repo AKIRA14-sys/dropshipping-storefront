@@ -56,6 +56,7 @@ export function MobileBottomNav() {
             className={`bottom-nav-item ${active ? "is-active" : ""}`}
             aria-label={cartLabel}
             aria-current={active ? "page" : undefined}
+            data-cart-bump={destination.label === "Cart" ? "" : undefined}
           >
             <span className="bottom-nav-icon-wrap">
               <Icon size={20} strokeWidth={active ? 2.2 : 1.8} />

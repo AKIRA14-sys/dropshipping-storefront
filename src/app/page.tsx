@@ -67,6 +67,7 @@ export default async function HomePage() {
           href="/new-arrivals"
           linkLabel="Shop all new arrivals"
           variant="carousel"
+          floatProducts
         />
       </ScrollReveal>
       <ScrollReveal>

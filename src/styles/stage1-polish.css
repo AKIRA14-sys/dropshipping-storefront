@@ -1,0 +1,157 @@
+/* ==========================================================================
+   NEXTVO Stage 1 — mobile-first polish layer
+   --------------------------------------------------------------------------
+   Sits after storefront.css + retail-theme.css in the cascade. Only additive,
+   conservative refinements (Part 3 of the Stage 1 brief): spacing rhythm,
+   type minimums, tap targets and small-screen CTA layout. Brand colour,
+   fonts, product data and every existing behaviour are untouched. Rules load
+   after the two theme files so equal-specificity values here win deliberately.
+
+   Motion lives in src/styles/motion.css — this file has no keyframes.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Typography floors (design-system.md §2)
+   Eyebrows were 10px; anything customer-facing stays ≥ 11px.
+   -------------------------------------------------------------------------- */
+.eyebrow {
+  font-size: 11px;
+}
+
+.product-name {
+  /* Card titles read as two calm lines instead of ragged lengths. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.7em;
+}
+
+/* --------------------------------------------------------------------------
+   Buttons + tap targets (design-system.md §3/§5)
+   Card add-to-cart was 34–38px tall on phones — below every platform's
+   comfortable touch size. Primary shopping actions go to 44px.
+   -------------------------------------------------------------------------- */
+.product-card .add-button,
+.product-card .product-options-link {
+  min-height: 44px !important;
+}
+
+.sale-badge,
+.new-badge {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+/* --------------------------------------------------------------------------
+   Homepage hero — small phones stack the CTAs full width (no 40px-wide
+   "Shop All Products" button squeezed beside "Track My Order").
+   -------------------------------------------------------------------------- */
+@media (max-width: 420px) {
+  .home-hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .home-hero-actions .button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .retail-hero-copy h1 {
+    font-size: 1.75rem;
+    line-height: 1.15;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Cart drawer quantity steppers — 26px buttons were hard to hit. Visual size
+   grows and a hit-slop pseudo element gives each button a 44px touch area
+   without widening the row.
+   -------------------------------------------------------------------------- */
+.mini-cart-stepper {
+  height: 36px;
+}
+
+.mini-cart-stepper button {
+  position: relative;
+  width: 34px;
+  height: 34px;
+}
+
+.mini-cart-stepper button::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+/* --------------------------------------------------------------------------
+   PDP gallery + purchase controls
+   -------------------------------------------------------------------------- */
+.gallery-zoom,
+.gallery-arrows button {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.detail-price strong {
+  font-size: clamp(1.45rem, 4.6vw, 1.9rem);
+  line-height: 1.15;
+}
+
+/* --------------------------------------------------------------------------
+   Checkout form — comfortable input height on touch screens.
+   -------------------------------------------------------------------------- */
+.checkout-page input,
+.checkout-page select,
+.checkout-page textarea {
+  min-height: 48px;
+}
+
+/* --------------------------------------------------------------------------
+   Overlap fixes (Part 3): the added-to-bag toast must never cover the
+   floating shopping controls. On desktop it sat exactly on top of the
+   WhatsApp pill; on mobile it spanned the whole float row (NEZUKO launcher
+   and WhatsApp). Lift it clear of both, keeping its actions fully tappable.
+   -------------------------------------------------------------------------- */
+@media (min-width: 761px) {
+  .cart-added-toast {
+    /* WhatsApp pill tops out around 74px; keep the toast above it. */
+    bottom: 92px;
+  }
+}
+
+@media (max-width: 760px) {
+  .cart-added-toast {
+    /* Clear the float row (NEZUKO launcher and WhatsApp pill top out around
+       132px incl. safe area) and the bottom nav. */
+    bottom: calc(144px + env(safe-area-inset-bottom));
+    right: 16px;
+    left: 16px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Section rhythm: keep ≥ 48px between major homepage blocks on phones so the
+   page breathes (design-system.md §3), without touching desktop spacing.
+   -------------------------------------------------------------------------- */
+@media (max-width: 760px) {
+  .featured-section,
+  .promotion-section,
+  .collection-section,
+  .app-department-spotlight {
+    padding-block: 24px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Focus visibility is identical everywhere (design-system.md §10).
+   -------------------------------------------------------------------------- */
+.product-card a:focus-visible,
+.product-card button:focus-visible,
+.retail-mosaic-card:focus-visible,
+.retail-mini-tag:focus-visible,
+.bottom-nav-item:focus-visible {
+  outline: 2px solid var(--retail-accent);
+  outline-offset: 2px;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, ShoppingBag } from "lucide-react";
 import { useCart } from "@/context/CartContext";
@@ -28,6 +28,7 @@ export function AddToCartButton({
   beforeAdd?: () => boolean;
 }) {
   const { addItem, verification } = useCart();
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [added, setAdded] = useState(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -70,6 +71,9 @@ export function AddToCartButton({
     );
     if (success) {
       if (typeof window !== "undefined") {
+        // Origin rect lets MotionRuntime fly a thumbnail toward the cart; it
+        // is decorative only and never affects the cart operation.
+        const originRect = buttonRef.current?.getBoundingClientRect() ?? null;
         window.dispatchEvent(
           new CustomEvent("storefront:cart-item-added", {
             detail: {
@@ -77,6 +81,14 @@ export function AddToCartButton({
               variantLabel: selectedVariant?.label ?? null,
               quantity: safeQuantity,
               imageUrl: product.card_image_url || product.image_url || null,
+              originRect: originRect
+                ? {
+                    left: originRect.left,
+                    top: originRect.top,
+                    width: originRect.width,
+                    height: originRect.height,
+                  }
+                : null,
             },
           }),
         );
@@ -89,7 +101,8 @@ export function AddToCartButton({
   return (
     <>
       <button
-        className={`button button-dark add-button ${compact ? "button-compact" : ""}`}
+        ref={buttonRef}
+        className={`button button-dark add-button ${compact ? "button-compact" : ""}${added ? " is-added" : ""}`}
         type="button"
         disabled={disabled}
         onClick={() => void handleAdd()}
