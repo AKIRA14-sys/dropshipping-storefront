@@ -11,6 +11,7 @@ const addToCart = readFileSync(path.join(root, "src/components/products/AddToCar
 const productGrid = readFileSync(path.join(root, "src/components/products/ProductGrid.tsx"), "utf8");
 const homePage = readFileSync(path.join(root, "src/app/page.tsx"), "utf8");
 const gallery = readFileSync(path.join(root, "src/components/products/ProductGallery.tsx"), "utf8");
+const productCard = readFileSync(path.join(root, "src/components/products/ProductCard.tsx"), "utf8");
 
 /** Top-level @keyframes bodies only. */
 function keyframeBodies(css: string): Map<string, string> {
@@ -73,6 +74,10 @@ describe("motion system stays CSS-transform/opacity only", () => {
     expect(motionCss).toContain(".is-motion-inview");
     expect(motionRuntime).toContain("IntersectionObserver");
     expect(motionRuntime).toContain("is-motion-inview");
+    // Sections can stream in after the layout shell hydrates; the gate must
+    // hook late arrivals instead of scanning the DOM only once on mount.
+    expect(motionRuntime).toContain("MutationObserver");
+    expect(motionRuntime).toContain("hookSections");
   });
 
   it("respects prefers-reduced-motion in the JS runtime too", () => {
@@ -136,5 +141,52 @@ describe("styling layers load in the right order", () => {
   it("keeps keyframes out of the polish layer", () => {
     expect(polishCss).not.toContain("@keyframes");
     expect(polishCss).not.toMatch(/animation:/);
+  });
+});
+
+describe("featured product 3D perspective placement (Stage 1.1 regression)", () => {
+  /**
+   * Stage 1 shipped `perspective: 900px` on `.product-image-wrap` — but that
+   * element is a CHILD of the animated `.product-image-link`, and CSS
+   * perspective only projects an element's children. The frame must live on
+   * `.float-products .product-card`, the ancestor of the transformed link.
+   * (This is a CSS tilt illusion only — never a 3D model or 360° viewer.)
+   */
+  it("attaches the perspective frame to .float-products .product-card", () => {
+    expect((motionCss.match(/perspective:\s*900px/g) ?? []).length).toBe(1);
+    expect(motionCss).toMatch(
+      /\.float-products \.product-card \{[^}]*perspective: 900px;[^}]*perspective-origin: center center;/,
+    );
+  });
+
+  it("keeps the transformed product link inside the perspective parent", () => {
+    // DOM chain: article.product-card (perspective) > a.product-image-link
+    // (nx-float-drift transform) > div.product-image-wrap.
+    const cardIdx = productCard.indexOf('<article className="product-card">');
+    const linkIdx = productCard.indexOf('className="product-image-link"');
+    const wrapIdx = productCard.indexOf('<div className="product-image-wrap">');
+    expect(cardIdx).toBeGreaterThanOrEqual(0);
+    expect(linkIdx).toBeGreaterThan(cardIdx);
+    expect(wrapIdx).toBeGreaterThan(linkIdx);
+    // The animated element is exactly the link inside the float surface.
+    expect(motionCss).toMatch(
+      /\.float-products\.is-motion-inview \.product-image-link \{[^}]*nx-float-drift/,
+    );
+  });
+
+  it("does not attach perspective to .product-image-wrap", () => {
+    expect(motionCss).not.toMatch(/\.product-image-wrap[^{]*\{[^}]*perspective/);
+  });
+
+  it("leaves ordinary catalogue cards without a perspective frame", () => {
+    // Every rule carrying the perspective frame must be scoped to float rails.
+    for (const match of motionCss.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      if (/perspective:\s*900px/.test(match[2])) {
+        expect(match[1].trim().endsWith(".float-products .product-card")).toBe(true);
+      }
+    }
+    // No unscoped product-card rule exists, and catalogue grids never opt in.
+    expect(motionCss).not.toMatch(/^\s*\.product-card\s*\{/m);
+    expect(productGrid).toContain("floatProducts = false");
   });
 });

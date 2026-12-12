@@ -81,9 +81,25 @@ function flyToCart(origin: CartItemAddedDetail["originRect"], imageUrl?: string 
 export function MotionRuntime() {
   useEffect(() => {
     // --- Floating section off-screen gate -------------------------------
-    const sections = Array.from(document.querySelectorAll<HTMLElement>("[data-float-section]"));
+    // Race-proof attach: this component lives in the layout shell, which can
+    // hydrate BEFORE the page's sections stream in (server rendering awaits
+    // the catalog). Scanning once on mount therefore misses late sections and
+    // the float would silently never start. We hook whatever exists now and
+    // pick up stragglers via a MutationObserver until the page has settled.
     let observer: IntersectionObserver | null = null;
-    if (sections.length && "IntersectionObserver" in window && !prefersReducedMotion()) {
+    let mutation: MutationObserver | null = null;
+    let settleTimer: number | null = null;
+    const hooked = new Set<Element>();
+
+    const hookSections = () => {
+      for (const section of document.querySelectorAll("[data-float-section]")) {
+        if (hooked.has(section) || !observer) continue;
+        hooked.add(section);
+        observer.observe(section);
+      }
+    };
+
+    if ("IntersectionObserver" in window && "MutationObserver" in window && !prefersReducedMotion()) {
       observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -92,7 +108,14 @@ export function MotionRuntime() {
         },
         { rootMargin: "120px 0px", threshold: 0 },
       );
-      for (const section of sections) observer.observe(section);
+      hookSections();
+      mutation = new MutationObserver(hookSections);
+      mutation.observe(document.body, { childList: true, subtree: true });
+      // Stop scanning once streamed content has had time to arrive.
+      settleTimer = window.setTimeout(() => {
+        mutation?.disconnect();
+        mutation = null;
+      }, 10000);
     }
 
     // --- Add-to-cart feedback -------------------------------------------
@@ -106,6 +129,8 @@ export function MotionRuntime() {
 
     return () => {
       observer?.disconnect();
+      mutation?.disconnect();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
       window.removeEventListener("storefront:cart-item-added", onItemAdded);
     };
   }, []);
