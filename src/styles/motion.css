@@ -285,6 +285,13 @@
    -------------------------------------------------------------------------- */
 .float-products .product-card {
   border-radius: 16px;
+  /* Stage 1.1: the perspective frame lives on the CARD — the ancestor of the
+     animated .product-image-link. CSS perspective only projects an element's
+     *children*, so the old placement on .product-image-wrap (a child of the
+     animated link) never affected the tilt at all. This is a CSS-based 3D
+     tilt illusion only — not a 3D model or 360° viewer. */
+  perspective: 900px;
+  perspective-origin: center center;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -322,12 +329,11 @@
   }
 
   /* Gentle float: the product photo drifts over its tile with a slow
-     rotate3d wobble inside a perspective frame — a 2D-based 3D illusion.
-     Runs ONLY while the section is near the viewport (`.is-motion-inview`,
-     toggled by MotionRuntime's IntersectionObserver) and stops entirely for
-     reduced-motion users. */
+     rotate3d wobble, projected through the card's perspective frame — a
+     2D-based 3D illusion. Runs ONLY while the section is near the viewport
+     (`.is-motion-inview`, toggled by MotionRuntime's IntersectionObserver)
+     and stops entirely for reduced-motion users. */
   .float-products .product-image-wrap {
-    perspective: 900px;
     border-radius: 16px;
     transition: box-shadow var(--motion-panel) var(--ease-standard);
   }
