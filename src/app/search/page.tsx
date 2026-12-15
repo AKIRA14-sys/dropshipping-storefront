@@ -9,12 +9,14 @@ type SearchParams = Promise<{ q?: string; category?: string; sort?: string }>;
 export default async function SearchPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const query = params.q?.trim() || "";
-  const [catalog, ftsMatches, categories, bestsellerRows] = await Promise.all([
+  const [catalog, ftsMatches, categoriesResult, bestSellerResult] = await Promise.all([
     getCatalog(),
     query ? searchCatalogProducts(query, 200) : Promise.resolve(null),
     getCategories(),
     getBestSellers(50),
   ]);
+  const categories = categoriesResult.categories;
+  const bestsellerRows = bestSellerResult.products;
   const sales = new Map(bestsellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));
   const combinedMap = new Map(catalog.products.map((product) => [product.id, product]));
   for (const match of ftsMatches ?? []) {

@@ -1,4 +1,4 @@
-import { isCategorySlug } from "@/data/categories";
+import { kebabCaseCategorySlug } from "@/data/categories";
 import type {
   Product,
   ProductAttributes,
@@ -29,6 +29,23 @@ function productImagePairKey(value: string): string | null {
 function firstRelation<T>(value: T | T[] | null | undefined): T | undefined {
   return Array.isArray(value) ? value[0] : (value ?? undefined);
 }
+
+function categoryNameFromSlug(slug: string): string {
+  return slug
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function hideProduct(row: Record<string, unknown>, reason: string): null {
+  const id = typeof row.id === "string" ? row.id : String(row.id ?? "unknown");
+  const slug = typeof row.slug === "string" ? row.slug : "unknown";
+  console.warn(`[catalog] product ${id} (${slug}) hidden: ${reason}`);
+  return null;
+}
+
+const normalizedSlugNotices = new Set<string>();
 
 interface RawCategoryRelation {
   slug?: unknown;
@@ -67,16 +84,29 @@ export function mapProduct(row: Record<string, unknown>): Product | null {
   const category = firstRelation(
     row.categories as RawCategoryRelation | RawCategoryRelation[] | null | undefined,
   );
-  if (
-    !category ||
-    category.active !== true ||
-    typeof category.slug !== "string" ||
-    !isCategorySlug(category.slug) ||
-    typeof row.slug !== "string" ||
-    typeof row.name !== "string"
-  ) {
-    return null;
+  if (!category) return hideProduct(row, "category relation missing");
+  if (category.active !== true) return hideProduct(row, "category is inactive");
+  if (typeof row.slug !== "string" || typeof row.name !== "string") {
+    return hideProduct(row, "product slug or name is invalid");
   }
+
+  // The database no longer constrains category slug format, so imperfect but
+  // recoverable slugs are normalized instead of silently hiding the product.
+  const categorySlugSource = typeof category.slug === "string" ? category.slug : "";
+  const categoryNameSource = typeof category.name === "string" ? category.name : "";
+  const categorySlug = kebabCaseCategorySlug(categorySlugSource) || kebabCaseCategorySlug(categoryNameSource);
+  if (!categorySlug) return hideProduct(row, "category slug cannot be normalized");
+  if (
+    categorySlugSource &&
+    categorySlug !== categorySlugSource &&
+    !normalizedSlugNotices.has(categorySlugSource)
+  ) {
+    normalizedSlugNotices.add(categorySlugSource);
+    console.warn(
+      `[catalog] category slug "${categorySlugSource}" normalized to "${categorySlug}" for storefront display`,
+    );
+  }
+  const categoryName = categoryNameSource.trim() ? categoryNameSource : categoryNameFromSlug(categorySlug);
 
   const productName = row.name;
   const rawImages = Array.isArray(row.product_images) ? (row.product_images as RawProductImageRow[]) : [];
@@ -203,8 +233,8 @@ export function mapProduct(row: Record<string, unknown>): Product | null {
         : Number(row.compare_at_price_ngn),
     currency_code: String(row.currency_code || "NGN").toUpperCase(),
     category_id: String(row.category_id),
-    category_slug: category.slug,
-    category_name: typeof category.name === "string" ? category.name : "",
+    category_slug: categorySlug,
+    category_name: categoryName,
     subcategory_id: row.subcategory_id ? String(row.subcategory_id) : null,
     subcategory_slug: typeof subcategory?.slug === "string" ? subcategory.slug : null,
     subcategory_name: typeof subcategory?.name === "string" ? subcategory.name : null,

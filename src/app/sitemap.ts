@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!canIndexSite()) return [];
   const base = getSiteUrl();
-  const [products, categories] = await Promise.all([getSitemapProducts(), getCategories()]);
+  const [products, categoriesResult] = await Promise.all([getSitemapProducts(), getCategories()]);
+  const categories = categoriesResult.categories;
   const staticPaths = [
     "",
     "/explore",

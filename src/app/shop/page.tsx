@@ -8,12 +8,14 @@ export const metadata: Metadata = {
 };
 type SearchParams = Promise<{ q?: string; category?: string; subcategory?: string; sort?: string }>;
 export default async function ShopPage({ searchParams }: { searchParams: SearchParams }) {
-  const [params, catalog, categories, bestsellerRows] = await Promise.all([
+  const [params, catalog, categoriesResult, bestSellerResult] = await Promise.all([
     searchParams,
     getCatalog(),
     getCategories(),
     getBestSellers(50),
   ]);
+  const categories = categoriesResult.categories;
+  const bestsellerRows = bestSellerResult.products;
   const sales = new Map(bestsellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));
   const products = catalog.products.map((product) => ({
     ...product,

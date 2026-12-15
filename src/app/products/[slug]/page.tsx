@@ -102,11 +102,12 @@ export default async function ProductPage({ params }: { params: Params }) {
   const product = await getProductBySlug(slug);
   if (!product) notFound();
 
-  const [related, checkoutStatus, reviews] = await Promise.all([
+  const [relatedResult, checkoutStatus, reviews] = await Promise.all([
     getRelatedProducts(product.category_id, product.id, 4),
     getCheckoutRuntimeStatus(),
     getStoreReviews(),
   ]);
+  const related = relatedResult.products;
 
   const settings = checkoutStatus.storeSettings ?? DEFAULT_STORE_SETTINGS;
   const promo = checkoutStatus.promo ?? DEFAULT_PROMO_RUNTIME;

@@ -55,7 +55,7 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const [categories, storeSettings] = await Promise.all([getCategories(), getStoreSettings()]);
+  const [{ categories }, storeSettings] = await Promise.all([getCategories(), getStoreSettings()]);
   return (
     <html lang="en">
       <body>

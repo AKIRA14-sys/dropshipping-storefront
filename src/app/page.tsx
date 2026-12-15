@@ -20,17 +20,30 @@ import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
 import { ScrollReveal } from "@/components/layout/ScrollReveal";
 
 export default async function HomePage() {
-  const [catalog, categories, promotions, featured, bestSellers, arrivals, storeSettings, reviews] =
-    await Promise.all([
-      getCatalog(),
-      getCategories(),
-      getPromotions(),
-      getFeaturedProducts(12),
-      getBestSellers(12),
-      getNewArrivals(8),
-      getStoreSettings(),
-      getStoreReviews(),
-    ]);
+  const [
+    catalog,
+    categoriesResult,
+    promotionsResult,
+    featuredResult,
+    bestSellerResult,
+    arrivalsResult,
+    storeSettings,
+    reviews,
+  ] = await Promise.all([
+    getCatalog(),
+    getCategories(),
+    getPromotions(),
+    getFeaturedProducts(12),
+    getBestSellers(12),
+    getNewArrivals(8),
+    getStoreSettings(),
+    getStoreReviews(),
+  ]);
+  const categories = categoriesResult.categories;
+  const promotions = promotionsResult.promotions;
+  const featured = featuredResult.products;
+  const bestSellers = bestSellerResult.products;
+  const arrivals = arrivalsResult.products;
   const promo = await getPromoRuntimeState(storeSettings);
   const spotlight = uniqueDepartmentSpotlight(bestSellers, featured, 8);
 
