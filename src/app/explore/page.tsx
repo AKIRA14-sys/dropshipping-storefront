@@ -48,11 +48,13 @@ function ExploreHero({ query }: { query: string }) {
 }
 
 async function ExploreResults({ params }: { params: ExploreParams }) {
-  const [catalog, categories, bestSellers] = await Promise.all([
+  const [catalog, categoriesResult, bestSellerResult] = await Promise.all([
     getCatalog(),
     getCategories(),
     getBestSellers(50),
   ]);
+  const categories = categoriesResult.categories;
+  const bestSellers = bestSellerResult.products;
   const sales = new Map(bestSellers.map((product) => [product.id, product.paid_units_sold ?? 0]));
   const products = catalog.products.map((product) => ({
     ...product,

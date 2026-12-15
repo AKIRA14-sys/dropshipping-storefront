@@ -3,7 +3,9 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import { CategoryArtwork } from "@/components/categories/CategoryArtwork";
+import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
 import { ShopBrowser } from "@/components/products/ProductFilters";
+import { kebabCaseCategorySlug } from "@/data/categories";
 import { getCategories } from "@/lib/categories";
 import { getBestSellers, getCatalog } from "@/lib/products";
 
@@ -11,9 +13,14 @@ type Params = Promise<{ slug: string }>;
 type SearchParams = Promise<{ subcategory?: string; q?: string; sort?: string }>;
 export const dynamic = "force-dynamic";
 
+function findCategory(categories: Awaited<ReturnType<typeof getCategories>>["categories"], slug: string) {
+  const normalized = kebabCaseCategorySlug(slug);
+  return categories.find((item) => item.slug === normalized);
+}
+
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
-  const [{ slug }, categories] = await Promise.all([params, getCategories()]);
-  const category = categories.find((item) => item.slug === slug);
+  const [{ slug }, categoriesResult] = await Promise.all([params, getCategories()]);
+  const category = findCategory(categoriesResult.categories, slug);
   return category ? { title: category.name, description: category.description } : {};
 }
 
@@ -24,15 +31,24 @@ export default async function CategoryPage({
   params: Params;
   searchParams: SearchParams;
 }) {
-  const [{ slug }, query, categories, catalog, bestSellerRows] = await Promise.all([
+  const [{ slug }, query, categoriesResult, catalog, bestSellerResult] = await Promise.all([
     params,
     searchParams,
     getCategories(),
     getCatalog(),
     getBestSellers(50),
   ]);
-  const category = categories.find((item) => item.slug === slug);
+  if (categoriesResult.error) {
+    return (
+      <div className="section-wrap page-section category-route">
+        <CatalogEmptyState state="unavailable" />
+      </div>
+    );
+  }
+  const category = findCategory(categoriesResult.categories, slug);
   if (!category) notFound();
+  const categories = categoriesResult.categories;
+  const bestSellerRows = bestSellerResult.products;
   const sales = new Map(bestSellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));
   const products = catalog.products.map((product) => ({
     ...product,

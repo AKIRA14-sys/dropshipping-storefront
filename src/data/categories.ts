@@ -255,6 +255,18 @@ export function isCategorySlug(value: string): boolean {
   return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 }
 
+/**
+ * Normalizes arbitrary admin-entered category slugs ("Home Living", "home_living")
+ * to the kebab-case form the storefront routes expect ("home-living"). Returns an
+ * empty string when no usable slug remains.
+ */
+export function kebabCaseCategorySlug(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function getStaticCategory(slug: string): Category | undefined {
   return STORE_CATEGORIES.find((category) => category.slug === slug);
 }

@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { getSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
-import { isCategorySlug } from "@/data/categories";
+import { kebabCaseCategorySlug } from "@/data/categories";
+import type { StorePromotion } from "@/components/home/Promotions";
 import { isProductOnSale } from "@/lib/catalog-helpers";
 import { mapProduct } from "@/lib/product-mapper";
 import type { Product } from "@/types/product";
@@ -10,6 +11,19 @@ export type CatalogState = "not-configured" | "unavailable" | "empty" | "ready";
 export interface CatalogResult {
   state: CatalogState;
   products: Product[];
+}
+
+/** Result of a secondary catalog stream (rails, related items, promotions). */
+export interface ProductsStreamResult {
+  products: Product[];
+  /** True when the query failed — distinct from "no products available". */
+  error: boolean;
+}
+
+export interface PromotionsStreamResult {
+  promotions: StorePromotion[];
+  /** True when the query failed — distinct from "no promotions running". */
+  error: boolean;
 }
 
 /**
@@ -50,10 +64,18 @@ export async function selectWithVariantOptions<T>(
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_MAX_ITEMS = 5000;
 
-function mapRows(rows: unknown[]): Product[] {
-  return rows
-    .map((row) => mapProduct(row as Record<string, unknown>))
-    .filter((row): row is Product => Boolean(row));
+export function mapRows(rows: unknown[]): Product[] {
+  const products: Product[] = [];
+  let dropped = 0;
+  for (const row of rows) {
+    const product = mapProduct(row as Record<string, unknown>);
+    if (product) products.push(product);
+    else dropped += 1;
+  }
+  if (dropped > 0) {
+    console.warn(`[catalog] ${dropped} product row(s) hidden because they failed validation`);
+  }
+  return products;
 }
 
 async function queryProductsByIds(ids: string[]): Promise<{ products: Product[]; failed: boolean }> {
@@ -81,6 +103,7 @@ async function queryAllActiveProducts(
   if (!supabase) return { products: [], failed: !isSupabaseConfigured() };
 
   const collected: Product[] = [];
+  let fetchedRows = 0;
   for (let offset = 0; offset < CATALOG_MAX_ITEMS; offset += CATALOG_PAGE_SIZE) {
     let query = supabase
       .from("products")
@@ -99,8 +122,15 @@ async function queryAllActiveProducts(
       return { products: [], failed: true };
     }
 
+    fetchedRows += data.length;
     collected.push(...mapRows(data));
     if (data.length < CATALOG_PAGE_SIZE) break;
+  }
+
+  if (fetchedRows >= CATALOG_MAX_ITEMS) {
+    console.warn(
+      `[catalog] catalog reached the ${CATALOG_MAX_ITEMS}-item cap; older products are omitted from full-catalog views`,
+    );
   }
 
   return { products: collected, failed: false };
@@ -167,9 +197,10 @@ export const getProductBySlug = cache(async (slug: string): Promise<Product | un
 });
 
 export const getRelatedProducts = cache(
-  async (categoryId: string, excludeProductId: string, limit = 4): Promise<Product[]> => {
+  async (categoryId: string, excludeProductId: string, limit = 4): Promise<ProductsStreamResult> => {
     const supabase = getSupabaseServerClient();
-    if (!supabase || !categoryId) return [];
+    if (!categoryId) return { products: [], error: false };
+    if (!supabase) return { products: [], error: !isSupabaseConfigured() };
     const { data, error } = await supabase
       .from("products")
       .select(PRODUCT_SELECT)
@@ -180,14 +211,17 @@ export const getRelatedProducts = cache(
       .order("featured", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(limit);
-    if (error || !data) return [];
-    return mapRows(data).slice(0, limit);
+    if (error || !data) {
+      if (error) console.error("Related products query failed", error.code || "unknown");
+      return { products: [], error: true };
+    }
+    return { products: mapRows(data).slice(0, limit), error: false };
   },
 );
 
-export const getFeaturedProducts = cache(async (limit = 8): Promise<Product[]> => {
+export const getFeaturedProducts = cache(async (limit = 8): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { products: [], error: !isSupabaseConfigured() };
   const { data, error } = await supabase
     .from("products")
     .select(PRODUCT_SELECT)
@@ -196,13 +230,16 @@ export const getFeaturedProducts = cache(async (limit = 8): Promise<Product[]> =
     .eq("featured", true)
     .order("created_at", { ascending: false })
     .limit(limit);
-  if (error || !data) return [];
-  return mapRows(data).slice(0, limit);
+  if (error || !data) {
+    if (error) console.error("Featured products query failed", error.code || "unknown");
+    return { products: [], error: true };
+  }
+  return { products: mapRows(data).slice(0, limit), error: false };
 });
 
-export const getNewArrivals = cache(async (limit = 24): Promise<Product[]> => {
+export const getNewArrivals = cache(async (limit = 24): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { products: [], error: !isSupabaseConfigured() };
   const { data, error } = await supabase
     .from("products")
     .select(PRODUCT_SELECT)
@@ -211,13 +248,16 @@ export const getNewArrivals = cache(async (limit = 24): Promise<Product[]> => {
     .eq("is_new_arrival", true)
     .order("created_at", { ascending: false })
     .limit(limit);
-  if (error || !data) return [];
-  return mapRows(data).slice(0, limit);
+  if (error || !data) {
+    if (error) console.error("New arrivals query failed", error.code || "unknown");
+    return { products: [], error: true };
+  }
+  return { products: mapRows(data).slice(0, limit), error: false };
 });
 
-export const getOfferProducts = cache(async (limit = 200): Promise<Product[]> => {
+export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { products: [], error: !isSupabaseConfigured() };
   const { data, error } = await supabase
     .from("products")
     .select(PRODUCT_SELECT)
@@ -226,8 +266,11 @@ export const getOfferProducts = cache(async (limit = 200): Promise<Product[]> =>
     .not("compare_at_price_ngn", "is", null)
     .order("created_at", { ascending: false })
     .limit(limit);
-  if (error || !data) return [];
-  return mapRows(data).filter(isProductOnSale);
+  if (error || !data) {
+    if (error) console.error("Offer products query failed", error.code || "unknown");
+    return { products: [], error: true };
+  }
+  return { products: mapRows(data).filter(isProductOnSale), error: false };
 });
 
 export const searchCatalogProducts = cache(async (query: string, limit = 100): Promise<Product[] | null> => {
@@ -241,39 +284,58 @@ export const searchCatalogProducts = cache(async (query: string, limit = 100): P
     .eq("categories.active", true)
     .textSearch("search_document", trimmed, { type: "websearch", config: "simple" })
     .limit(limit);
-  if (error || !data) return null;
+  if (error || !data) {
+    if (error) console.error("Product search query failed", error.code || "unknown");
+    return null;
+  }
   return mapRows(data);
 });
 
-export async function getPromotions() {
+export async function getPromotions(): Promise<PromotionsStreamResult> {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { promotions: [], error: !isSupabaseConfigured() };
   const now = new Date().toISOString();
   const { data, error } = await supabase
     .from("store_promotions")
     .select("id,title,description,image_url,cta_label,cta_url,starts_at,ends_at")
     .eq("active", true)
     .order("display_order");
-  if (error || !data) return [];
-  return data.filter(
-    (item) => (!item.starts_at || item.starts_at <= now) && (!item.ends_at || item.ends_at >= now),
-  );
+  if (error || !data) {
+    if (error) console.error("Promotions query failed", error.code || "unknown");
+    return { promotions: [], error: true };
+  }
+  return {
+    promotions: data.filter(
+      (item) => (!item.starts_at || item.starts_at <= now) && (!item.ends_at || item.ends_at >= now),
+    ),
+    error: false,
+  };
 }
 
-export const getBestSellers = cache(async (limit = 8): Promise<Product[]> => {
+export const getBestSellers = cache(async (limit = 8): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { products: [], error: !isSupabaseConfigured() };
   const { data, error } = await supabase.rpc("get_public_bestseller_counts", { p_limit: limit });
-  if (error || !data?.length) return [];
+  if (error || !data) {
+    if (error) console.error("Best sellers query failed", error.code || "unknown");
+    return { products: [], error: true };
+  }
+  if (!data.length) return { products: [], error: false };
   const rows = data as { product_id: string; paid_units: number }[];
   const sales = new Map<string, number>(rows.map((item) => [item.product_id, Number(item.paid_units)]));
   const fetched = await getProductsByIds([...sales.keys()]);
-  if (!fetched) return [];
-  return fetched
-    .filter((product) => sales.has(product.id))
-    .map((product) => ({ ...product, paid_units_sold: sales.get(product.id) }))
-    .sort((a, b) => (b.paid_units_sold ?? 0) - (a.paid_units_sold ?? 0))
-    .slice(0, limit);
+  if (!fetched) {
+    console.error("Best sellers product lookup failed");
+    return { products: [], error: true };
+  }
+  return {
+    products: fetched
+      .filter((product) => sales.has(product.id))
+      .map((product) => ({ ...product, paid_units_sold: sales.get(product.id) }))
+      .sort((a, b) => (b.paid_units_sold ?? 0) - (a.paid_units_sold ?? 0))
+      .slice(0, limit),
+    error: false,
+  };
 });
 
 export interface SitemapProductEntry {
@@ -299,7 +361,8 @@ export async function getSitemapProducts(): Promise<SitemapProductEntry[]> {
 
     for (const row of data) {
       const cat = Array.isArray(row.categories) ? row.categories[0] : row.categories;
-      if (!cat || cat.active !== true || typeof cat.slug !== "string" || !isCategorySlug(cat.slug)) continue;
+      if (!cat || cat.active !== true || typeof cat.slug !== "string" || !kebabCaseCategorySlug(cat.slug))
+        continue;
       if (typeof row.slug !== "string" || !row.slug) continue;
       entries.push({
         slug: row.slug,

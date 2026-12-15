@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 import { getCatalogState, getOfferProducts, getPromotions } from "@/lib/products";
+import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { Promotions } from "@/components/home/Promotions";
 import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
@@ -11,11 +12,14 @@ export const metadata: Metadata = {
   description: "See current store-managed product offers and campaigns.",
 };
 export default async function OffersPage() {
-  const [catalogState, offers, promotions] = await Promise.all([
+  const [baseState, offersResult, promotionsResult] = await Promise.all([
     getCatalogState(),
     getOfferProducts(200),
     getPromotions(),
   ]);
+  const offers = offersResult.products;
+  const promotions = promotionsResult.promotions;
+  const catalogState: CatalogState = offersResult.error ? "unavailable" : baseState;
   return (
     <section className="section-wrap page-section collection-page">
       <div className="page-intro">
