@@ -186,7 +186,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === "forget-me") {
-    const removed = await deleteProfile(profile.id);
+    const removed = await deleteProfile(profile.id, deviceToken);
     return noStore({ ok: removed });
   }
 
@@ -225,6 +225,7 @@ export async function POST(request: NextRequest) {
     },
     message,
     history,
+    { requestId: crypto.randomUUID() },
   );
 
   await Promise.all([saveTurn(profile.id, "user", message), saveTurn(profile.id, "assistant", answer.reply)]);
@@ -355,6 +356,7 @@ async function demoHandler(
     },
     message,
     history.slice(-8),
+    { requestId: crypto.randomUUID() },
   );
 
   demoSaveTurn(deviceToken, "user", message);

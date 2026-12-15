@@ -1,4 +1,5 @@
 import "server-only";
+import { deleteVoiceSessionsFor } from "@/lib/assistant-analytics";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import { AGE_BANDS, BUDGET_BANDS } from "@/lib/ai-profile";
 import { isAssistantModelConfigured } from "@/lib/ai-provider";
@@ -112,9 +113,13 @@ export async function updateProfile(profileId: string, patch: Record<string, unk
   return !error;
 }
 
-export async function deleteProfile(profileId: string): Promise<boolean> {
+export async function deleteProfile(profileId: string, deviceToken?: string | null): Promise<boolean> {
   const admin = getSupabaseAdminClient();
   if (!admin) return false;
+  // Forget Me also removes the customer's voice-session analytics rows. The
+  // analytics table may be absent (migration 013 is not applied by default),
+  // so this cleanup is best-effort and must never block profile deletion.
+  await deleteVoiceSessionsFor(profileId, deviceToken);
   const { error } = await admin.from("ai_customer_profiles").delete().eq("id", profileId);
   return !error;
 }

@@ -35,6 +35,7 @@ import {
   releaseInvitationSlot,
 } from "@/lib/call-session";
 import { readAssistantDeviceToken } from "@/lib/nezuko-client";
+import { createVoiceSessionId, trackVoiceSessionEvent } from "@/lib/voice-session-client";
 import type { AiChatTurn, AiProfile } from "@/types/ai-assistant";
 
 /** Fired by NezukoPanel the moment a profile save succeeds. */
@@ -64,6 +65,9 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
   // One claim per page load, shared by every re-render and every mount.
   const claimedRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  // The analytics id of the session currently offered/opened. Created here —
+  // not inside NezukoCall — so StrictMode remounts share one session.
+  const sessionIdRef = useRef<string>("");
 
   const deviceToken = useCallback(() => readAssistantDeviceToken(), []);
 
@@ -94,6 +98,8 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
     if (!claimedRef.current && !claimInvitationSlot()) return;
     claimedRef.current = true;
     markCallInviteShown();
+    sessionIdRef.current = createVoiceSessionId();
+    trackVoiceSessionEvent({ sessionId: sessionIdRef.current, event: "offered" });
     setCallReason("invite");
     setCallOpen(true);
   }, []);
@@ -140,6 +146,9 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
       const detail = (event as CustomEvent<{ displayName?: string }>).detail;
       const name = String(detail?.displayName ?? "").trim();
       if (name) setDisplayName(name);
+      // A manual call was never offered: the session row is created when the
+      // customer's answer arrives.
+      sessionIdRef.current = createVoiceSessionId();
       setCallReason("manual");
       setCallOpen(true);
     };
@@ -203,6 +212,7 @@ export function NezukoInvitationHost({ assistantName, whatsappNumber }: Props) {
       autoInvite={callReason === "invite"}
       onAsk={askNezuko}
       onClose={close}
+      sessionId={sessionIdRef.current}
     />
   );
 }

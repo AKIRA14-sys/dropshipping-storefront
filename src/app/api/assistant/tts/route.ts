@@ -7,6 +7,7 @@ import {
   verifyFishKey,
   type TtsErrorCode,
 } from "@/lib/ai-adapters";
+import { recordAiUsageEvent } from "@/lib/assistant-analytics";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,8 +52,21 @@ function statusForCode(code: TtsErrorCode): number {
 }
 
 export async function POST(request: Request) {
+  const requestId = crypto.randomUUID();
   const status = getFishStatus();
   if (!status.configured) {
+    await recordAiUsageEvent({
+      surface: "storefront",
+      agent: "nezuko",
+      task: "tts",
+      provider: "fish-audio",
+      model: status.model ?? "",
+      ok: false,
+      statusCode: 501,
+      reason: "unconfigured",
+      latencyMs: 0,
+      requestId,
+    });
     return NextResponse.json(
       {
         error: describeTtsFailure("unconfigured"),
@@ -63,6 +77,18 @@ export async function POST(request: Request) {
     );
   }
   if (!status.voiceConfigured) {
+    await recordAiUsageEvent({
+      surface: "storefront",
+      agent: "nezuko",
+      task: "tts",
+      provider: "fish-audio",
+      model: status.model ?? "",
+      ok: false,
+      statusCode: 501,
+      reason: "no_voice",
+      latencyMs: 0,
+      requestId,
+    });
     return NextResponse.json(
       {
         error: describeTtsFailure("no_voice"),
@@ -95,6 +121,21 @@ export async function POST(request: Request) {
 
   const agent = payload.agent === "zenitsu" ? "zenitsu" : "nezuko";
   const result = await synthesizeSpeech(text, { agent });
+
+  // Fish Audio latency and failures, measured per request. Usage rows never
+  // contain the spoken text.
+  await recordAiUsageEvent({
+    surface: "storefront",
+    agent,
+    task: "tts",
+    provider: "fish-audio",
+    model: result.model,
+    ok: Boolean(result.ok && result.audio),
+    statusCode: result.ok ? 200 : statusForCode(result.code),
+    reason: result.ok ? "" : result.code,
+    latencyMs: result.latencyMs,
+    requestId,
+  });
 
   if (!result.ok || !result.audio) {
     return NextResponse.json(

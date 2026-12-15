@@ -61,7 +61,14 @@ export interface ModelCallResult {
  */
 export async function runAssistantModel(
   messages: ChatMessage[],
-  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
+  options: {
+    maxTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    requestId?: string;
+    surface?: "storefront" | "admin" | "system";
+    agent?: "nezuko" | "zenitsu" | "system";
+  } = {},
 ): Promise<string | null> {
   const result = await runAiTask({
     task: "chat",
@@ -70,6 +77,9 @@ export async function runAssistantModel(
     temperature: options.temperature,
     timeoutMs: options.timeoutMs,
     purpose: "assistant-reply",
+    requestId: options.requestId,
+    surface: options.surface,
+    agent: options.agent,
   });
   return result.ok ? result.content : null;
 }
@@ -77,7 +87,12 @@ export async function runAssistantModel(
 /** Detailed variant, used by the diagnostics endpoint. */
 export async function callAssistantModel(
   messages: ChatMessage[],
-  options: { maxTokens?: number; temperature?: number; timeoutMs?: number } = {},
+  options: {
+    maxTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    requestId?: string;
+  } = {},
 ): Promise<ModelCallResult> {
   const result = await runAiTask({
     task: "chat",
@@ -86,6 +101,7 @@ export async function callAssistantModel(
     temperature: options.temperature,
     timeoutMs: options.timeoutMs,
     purpose: "assistant-reply",
+    requestId: options.requestId,
   });
   return {
     ok: result.ok,
@@ -148,6 +164,8 @@ export async function probeModel(): Promise<{
     temperature: 0,
     timeoutMs: 15_000,
     purpose: "health-probe",
+    surface: "system",
+    agent: "system",
   });
 
   return {
