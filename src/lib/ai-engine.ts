@@ -9,6 +9,7 @@ import {
   type ProviderId,
   type TaskKind,
 } from "@/lib/ai-adapters";
+import { recordAiUsageEvent } from "@/lib/assistant-analytics";
 
 /**
  * NEXTVO central AI engine.
@@ -38,6 +39,12 @@ export interface AiRunOptions {
   prefer?: ProviderId[];
   /** Breadcrumb for logs and usage rows. */
   purpose?: string;
+  /** Correlates the provider attempts belonging to one customer request. */
+  requestId?: string;
+  /** Which product surface made the call (analytics). */
+  surface?: "storefront" | "admin" | "system";
+  /** Which agent made the call (analytics). */
+  agent?: "nezuko" | "zenitsu" | "system";
 }
 
 export interface AiRunResult {
@@ -348,6 +355,24 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
         ok: result.ok,
         reason: result.ok ? "ok" : result.reason,
         latencyMs: result.latencyMs,
+      });
+
+      // Durable usage row per real provider attempt (migration 013). Written
+      // best-effort: a logging failure must never stop NEZUKO from answering.
+      await recordAiUsageEvent({
+        surface: options.surface ?? "storefront",
+        agent: options.agent ?? "nezuko",
+        task: options.task,
+        provider: adapter.id,
+        model: result.ok ? result.model : model,
+        ok: result.ok,
+        statusCode: result.ok ? null : result.status,
+        reason: result.ok ? "" : result.reason,
+        latencyMs: result.latencyMs,
+        promptTokens: result.ok ? (result.usage?.promptTokens ?? null) : null,
+        completionTokens: result.ok ? (result.usage?.completionTokens ?? null) : null,
+        totalTokens: result.ok ? (result.usage?.totalTokens ?? null) : null,
+        requestId: options.requestId ?? null,
       });
 
       if (result.ok) {

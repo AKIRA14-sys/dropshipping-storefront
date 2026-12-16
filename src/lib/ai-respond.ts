@@ -361,6 +361,7 @@ export async function answerAsNezuko(
   context: AssistantContext,
   message: string,
   turns: AiChatTurn[],
+  options: { requestId?: string } = {},
 ): Promise<AssistantAnswer> {
   const trimmed = message.trim().slice(0, 600);
   const searched = searchProducts(context.products, trimmed, 6);
@@ -372,11 +373,14 @@ export async function answerAsNezuko(
 
   const local = localAnswer(context, trimmed, turns);
 
-  const modelReply = await runAssistantModel([
-    { role: "system", content: buildSystemPrompt(context, cardSlugs) },
-    ...turns.slice(-8).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 800) })),
-    { role: "user", content: trimmed },
-  ]);
+  const modelReply = await runAssistantModel(
+    [
+      { role: "system", content: buildSystemPrompt(context, cardSlugs) },
+      ...turns.slice(-8).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 800) })),
+      { role: "user", content: trimmed },
+    ],
+    { requestId: options.requestId },
+  );
 
   if (!modelReply) return local;
 

@@ -9,6 +9,8 @@ import {
   type BrowserRecognitionLike,
 } from "@/lib/speech-to-text";
 import { CALL_DISCLOSURE, markCallAnswered, markCallDeclined } from "@/lib/call-session";
+import { createVoiceSessionId, trackVoiceSessionEvent } from "@/lib/voice-session-client";
+import type { VoiceSessionEvent } from "@/lib/assistant-analytics";
 import { formatWhatsAppHref } from "@/lib/store-settings";
 
 /**
@@ -57,6 +59,12 @@ export interface NezukoCallProps {
   /** Sends a message to NEZUKO and returns her reply text. */
   onAsk: (message: string) => Promise<string | null>;
   onClose?: () => void;
+  /**
+   * Voice-session analytics id. The invitation host creates one per session and
+   * passes it in, so React StrictMode remounts cannot fork a session in two.
+   * Tracking is best-effort and never affects the call itself.
+   */
+  sessionId?: string;
 }
 
 export const GREETING = (name: string, storeName = "NEXTVO Store") =>
@@ -110,6 +118,7 @@ export function playRingtone(): (() => void) | null {
 interface TtsProbe {
   available: boolean;
   reason: string;
+  model: string;
 }
 
 export function NezukoCall({
@@ -119,6 +128,7 @@ export function NezukoCall({
   whatsappNumber = "",
   onAsk,
   onClose,
+  sessionId,
 }: NezukoCallProps) {
   const name = firstNameOf(displayName);
 
@@ -134,7 +144,7 @@ export function NezukoCall({
   const [lastReply, setLastReply] = useState("");
   const [voiceReplies, setVoiceReplies] = useState(true);
   const [typed, setTyped] = useState("");
-  const [tts, setTts] = useState<TtsProbe>({ available: false, reason: "" });
+  const [tts, setTts] = useState<TtsProbe>({ available: false, reason: "", model: "" });
 
   const recogniserRef = useRef<BrowserRecognitionLike | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -145,21 +155,53 @@ export function NezukoCall({
   const preloadedRef = useRef<{ text: string; blob: Blob } | null>(null);
   const screenReaderRef = useRef<HTMLDivElement | null>(null);
 
+  // --- voice-session analytics (best-effort; never affects the call) --------
+  const sessionRef = useRef<string>(sessionId ?? "");
+  if (!sessionRef.current) sessionRef.current = createVoiceSessionId();
+  const terminalEventRef = useRef(false);
+  const phaseRef = useRef<CallPhase>(phase);
+  phaseRef.current = phase;
+
+  const trackSessionEvent = useCallback(
+    (event: VoiceSessionEvent, failureReason = "") => {
+      const terminal = event === "declined" || event === "ignored" || event === "ended" || event === "failed";
+      if (terminal) {
+        if (terminalEventRef.current) return;
+        terminalEventRef.current = true;
+      }
+      trackVoiceSessionEvent({
+        sessionId: sessionRef.current,
+        event,
+        failureReason,
+        ttsModel: tts.model,
+      });
+    },
+    [tts.model],
+  );
+
+  /** Closing the invitation without answering is an ignore, never a decline. */
+  const dismiss = useCallback(() => {
+    if (phaseRef.current === "ringing") trackSessionEvent("ignored");
+    else if (phaseRef.current === "live") trackSessionEvent("ended");
+    onClose?.();
+  }, [onClose, trackSessionEvent]);
+
   // Ask the server once whether Fish Audio is usable. A failure here must never
   // block the invitation, so the error is swallowed on purpose.
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/assistant/tts", { method: "GET" })
       .then((response) => response.json())
-      .then((data: { available?: boolean; problem?: string }) => {
+      .then((data: { available?: boolean; problem?: string; model?: string }) => {
         if (cancelled) return;
         setTts({
           available: data.available === true,
           reason: data.available === true ? "" : (data.problem ?? ""),
+          model: typeof data.model === "string" ? data.model : "",
         });
       })
       .catch(() => {
-        if (!cancelled) setTts({ available: false, reason: "" });
+        if (!cancelled) setTts({ available: false, reason: "", model: "" });
       });
     return () => {
       cancelled = true;
@@ -214,7 +256,7 @@ export function NezukoCall({
       // Non-retryable: stop trying Fish Audio for this session rather than
       // making the customer wait on a doomed request for every reply.
       if (response.status === 402 || response.status === 502 || response.status === 501) {
-        setTts({ available: false, reason: "" });
+        setTts((current) => ({ available: false, reason: "", model: current.model }));
       }
     } catch {
       // Network/timeout — caller falls through to the device voice.
@@ -329,6 +371,7 @@ export function NezukoCall({
         setMicReady(true);
       } catch (issue) {
         const issueName = issue instanceof Error ? issue.name : "";
+        trackSessionEvent("failed", issueName === "NotAllowedError" ? "microphone-blocked" : "no-microphone");
         setError(
           issueName === "NotAllowedError"
             ? "Microphone access was blocked. Tap the padlock in your browser bar, allow the microphone, then tap Speak again. You can type your question meanwhile."
@@ -342,6 +385,7 @@ export function NezukoCall({
 
     const recogniser = createBrowserRecogniser();
     if (!recogniser) {
+      trackSessionEvent("failed", "speech-unsupported");
       setStatus("Voice input isn't supported in this browser. You can type your question instead.");
       return;
     }
@@ -381,7 +425,7 @@ export function NezukoCall({
     } catch {
       setError("Could not start the microphone. Tap the microphone button to try again.");
     }
-  }, [micReady, muted, sendToNezuko, stopListening, stopSpeaking, thinking]);
+  }, [micReady, muted, sendToNezuko, stopListening, stopSpeaking, thinking, trackSessionEvent]);
 
   /**
    * Answer — always reached from a real tap (the Answer button, or the phone
@@ -398,26 +442,29 @@ export function NezukoCall({
     stopRingRef.current = null;
     endedRef.current = false;
     markCallAnswered();
+    trackSessionEvent("answered");
 
     const greeting = GREETING(name);
     setLastReply(greeting);
     await speak(greeting);
     if (!endedRef.current) setStatus("Tap Speak and talk to me.");
-  }, [name, speak]);
+  }, [name, speak, trackSessionEvent]);
 
   const decline = useCallback(() => {
     // A real decline: respect it for a full week.
     markCallDeclined();
+    trackSessionEvent("declined");
     stopRingRef.current?.();
     stopRingRef.current = null;
     endedRef.current = true;
     stopSpeaking();
     setPhase("ended");
     setStatus("");
-  }, [stopSpeaking]);
+  }, [stopSpeaking, trackSessionEvent]);
 
   const endCall = useCallback(() => {
     endedRef.current = true;
+    trackSessionEvent("ended");
     stopListening();
     stopSpeaking();
     stopRingRef.current?.();
@@ -426,7 +473,7 @@ export function NezukoCall({
     setListening(false);
     setThinking(false);
     setStatus("");
-  }, [stopListening, stopSpeaking]);
+  }, [stopListening, stopSpeaking, trackSessionEvent]);
 
   // Ring only while the invitation is showing, and only if the browser allows it.
   useEffect(() => {
@@ -454,11 +501,11 @@ export function NezukoCall({
   // Escape closes the invitation without recording a decline.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose?.();
+      if (event.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [dismiss]);
 
   // Move focus into the dialog so keyboard and screen-reader users land on it.
   useEffect(() => {
@@ -534,7 +581,7 @@ export function NezukoCall({
             </div>
           </div>
 
-          <button type="button" className="nezuko-text-btn" onClick={() => onClose?.()}>
+          <button type="button" className="nezuko-text-btn" onClick={dismiss}>
             Not now, I&apos;ll type instead
           </button>
         </div>
