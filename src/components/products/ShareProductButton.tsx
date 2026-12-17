@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Link2, Share2 } from "lucide-react";
+import { toString as qrToString } from "qrcode";
+import { Check, Link2, QrCode, Share2 } from "lucide-react";
 
 export function ShareProductButton({ productName, slug }: { productName: string; slug: string }) {
   const [copied, setCopied] = useState(false);
+  const [qrSvg, setQrSvg] = useState<string | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
 
   function getProductUrl() {
     if (typeof window === "undefined") return `/products/${slug}`;
@@ -40,6 +43,29 @@ export function ShareProductButton({ productName, slug }: { productName: string;
     window.open(`https://wa.me/?text=${text}`, "_blank", "noopener,noreferrer");
   }
 
+  async function handleToggleQr() {
+    if (qrOpen) {
+      setQrOpen(false);
+      return;
+    }
+    setQrOpen(true);
+    if (!qrSvg) {
+      try {
+        // The QR encodes the public product URL only — never private data.
+        const svg = await qrToString(getProductUrl(), {
+          type: "svg",
+          margin: 1,
+          width: 168,
+          color: { dark: "#0f172a", light: "#ffffff" },
+        });
+        setQrSvg(svg);
+      } catch {
+        setQrSvg(null);
+        setQrOpen(false);
+      }
+    }
+  }
+
   return (
     <div className="pdp-share-bar" aria-label="Share product">
       <button type="button" className="pdp-share-pill" onClick={() => void handleShare()}>
@@ -59,6 +85,31 @@ export function ShareProductButton({ productName, slug }: { productName: string;
           </>
         )}
       </button>
+      <button
+        type="button"
+        className="pdp-share-pill pdp-share-qr-toggle"
+        aria-expanded={qrOpen}
+        onClick={() => void handleToggleQr()}
+      >
+        <QrCode size={14} aria-hidden="true" /> QR code
+      </button>
+      {qrOpen && (
+        <div className="pdp-share-qr-panel">
+          {qrSvg ? (
+            <div
+              className="pdp-share-qr"
+              role="img"
+              aria-label={`QR code for ${productName}`}
+              dangerouslySetInnerHTML={{ __html: qrSvg }}
+            />
+          ) : (
+            <p className="pdp-share-qr-loading" role="status">
+              Preparing QR code…
+            </p>
+          )}
+          <p className="pdp-share-qr-caption">Scan to open this product</p>
+        </div>
+      )}
     </div>
   );
 }

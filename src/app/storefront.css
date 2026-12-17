@@ -6531,4 +6531,36 @@ textarea {
   line-height: 1.45;
   color: var(--deal, #e11d48);
 }
+.retail-trust-notes {
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
 
+/* ── Phase 13: product QR share ────────────────────────────────────────── */
+.pdp-share-bar {
+  flex-wrap: wrap;
+}
+.pdp-share-qr-panel {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.9rem 0 0.2rem;
+}
+.pdp-share-qr {
+  background: #fff;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 0.85rem;
+  padding: 0.65rem;
+}
+.pdp-share-qr svg {
+  display: block;
+  width: 168px;
+  height: 168px;
+}
+.pdp-share-qr-caption {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-soft, #475569);
+}
