@@ -56,6 +56,7 @@ export default async function HomePage() {
           categories={categories}
           catalogState={catalog.state}
           spotlightLabel={bestSellers.length ? "BEST SELLERS · CUSTOMERS LOVE THESE" : "FEATURED PICKS"}
+          settings={storeSettings}
         />
       </ScrollReveal>
       <ScrollReveal>

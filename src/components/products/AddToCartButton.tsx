@@ -37,6 +37,22 @@ export function AddToCartButton({
     : product.variants.length
       ? Math.max(...product.variants.map((variant) => variant.stock_quantity), 0)
       : product.stock_quantity;
+  // Purchase safety (Phase 8): when the catalog could not load product_variants
+  // (e.g. a table permission failure), the absence of required colour/size
+  // options cannot be trusted, so the add must be blocked with a clear signal.
+  if (product.variantsUnverified) {
+    return (
+      <div className={`add-button-wrap add-button-unverified ${compact ? "button-compact" : ""}`}>
+        <button type="button" className="button button-solid add-button" disabled aria-disabled="true">
+          Options can&apos;t be verified
+        </button>
+        <p className="add-button-unverified-note" role="status">
+          We can&apos;t confirm this item&apos;s colour/size options right now, so it can&apos;t be added to
+          the bag. Please refresh or contact us and we&apos;ll confirm availability.
+        </p>
+      </div>
+    );
+  }
   const variantRequired = product.variants.length > 0 && !selectedVariant && available > 0;
   if (variantRequired)
     return (

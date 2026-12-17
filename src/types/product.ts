@@ -65,6 +65,12 @@ export interface Product {
    * objects stay valid; the mapper always populates it (empty when unset).
    */
   variant_options?: ProductVariantOption[];
+  /**
+   * True when the catalog query could not load the product_variants embed (e.g.
+   * a table permission failure), so the absence of variants cannot be trusted.
+   * Products flagged this way must not be purchasable until data is verified.
+   */
+  variantsUnverified?: boolean;
   attributes: ProductAttributes;
   search_terms: string[];
   featured: boolean;

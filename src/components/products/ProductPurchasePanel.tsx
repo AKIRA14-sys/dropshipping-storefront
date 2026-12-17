@@ -93,7 +93,8 @@ export function ProductPurchasePanel({
     checkoutEnabled &&
     product.currency_code.toUpperCase() === "NGN" &&
     verification === "verified" &&
-    canChooseQuantity;
+    canChooseQuantity &&
+    !product.variantsUnverified;
 
   useEffect(() => {
     setQuantity(1);
@@ -104,6 +105,14 @@ export function ProductPurchasePanel({
    * choice. We never pick a size or colour for them.
    */
   function handleAddToCart(): boolean {
+    // Unverifiable variant data (Phase 8): never let a database permission
+    // failure make a required-option product purchasable without a valid choice.
+    if (product.variantsUnverified) {
+      setAddBlocked(
+        "This item's colour/size options can't be verified right now, so it can't be added to the bag.",
+      );
+      return false;
+    }
     if (!usesCombinations) {
       if (product.variants.length && !selectedVariant) {
         setAddBlocked("Choose an option to continue.");
@@ -162,6 +171,7 @@ export function ProductPurchasePanel({
   }
 
   function availabilityText() {
+    if (product.variantsUnverified) return "Option availability could not be verified";
     if (!baseAvailable) return "Out of stock right now";
     if (usesCombinations && !selectedVariant && selection.missing.length) {
       return selection.missing.length === 1
@@ -206,17 +216,19 @@ export function ProductPurchasePanel({
         </div>
       )}
 
-      <VariantSelector
-        product={product}
-        options={options}
-        onChange={handleOptionChange}
-        invalidKeys={invalidKeys}
-        simpleVariantId={simpleVariant}
-        onSimpleVariantChange={(variantId) => {
-          setSimpleVariant(variantId);
-          setAddBlocked(null);
-        }}
-      />
+      {!product.variantsUnverified && (
+        <VariantSelector
+          product={product}
+          options={options}
+          onChange={handleOptionChange}
+          invalidKeys={invalidKeys}
+          simpleVariantId={simpleVariant}
+          onSimpleVariantChange={(variantId) => {
+            setSimpleVariant(variantId);
+            setAddBlocked(null);
+          }}
+        />
+      )}
 
       {addBlocked && (
         <p className="variant-blocked" role="alert">

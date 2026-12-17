@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Flame, QrCode, RotateCcw, ShieldCheck, Sparkles, Truck } from "lucide-react";
 import type { Category } from "@/types/category";
 import type { Product } from "@/types/product";
+import type { StoreSettings } from "@/types/store-settings";
 import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
@@ -12,11 +13,13 @@ export function Hero({
   categories,
   catalogState,
   spotlightLabel,
+  settings,
 }: {
   products: Product[];
   categories: Category[];
   catalogState: CatalogState;
   spotlightLabel: string;
+  settings: StoreSettings;
 }) {
   const featuredVisualCategories = [
     ...categories.filter((cat) => Boolean(cat.image_url)),
@@ -33,8 +36,10 @@ export function Hero({
             </span>
             <h1 id="home-hero-title">Phone accessories, smartwatches, power banks, home items &amp; more.</h1>
             <p>
-              Clear prices in Naira (₦), same-day Ibadan delivery when you order before 12pm, 2–3 days outside
-              Ibadan, and your choice of <strong>Pay Now</strong> or <strong>Pay on Delivery</strong>.
+              Clear prices in Naira (₦)
+              {settings.podEnabled
+                ? ", your choice of Pay Now or Pay on Delivery."
+                : ", with secure Paystack checkout."}
             </p>
             <div className="home-hero-actions">
               <Link className="button button-dark retail-cta-primary shop-now-cta" href="/shop">
@@ -106,8 +111,14 @@ export function Hero({
             <QrCode size={20} />
           </span>
           <div>
-            <strong>Pay Now or Pay on Delivery</strong>
-            <span>Ibadan / Oyo POD with Paystack QR</span>
+            <strong>{settings.podEnabled ? "Pay Now or Pay on Delivery" : "Pay Now"}</strong>
+            <span>
+              {settings.podEnabled
+                ? settings.podCoverage === "nationwide"
+                  ? "Nationwide POD with Paystack QR"
+                  : "Ibadan / Oyo POD with Paystack QR"
+                : "Secure Paystack checkout"}
+            </span>
           </div>
         </div>
         <div className="retail-trust-item">
@@ -115,8 +126,10 @@ export function Hero({
             <Truck size={20} />
           </span>
           <div>
-            <strong>Same-Day Ibadan Dispatch</strong>
-            <span>Before 12pm = Today · Outside = 2–3 days</span>
+            <strong>Delivery</strong>
+            <span className="retail-trust-notes">
+              {settings.ibadanSameDayNote} {settings.outsideIbadanDeliveryNote}
+            </span>
           </div>
         </div>
         <div className="retail-trust-item">
@@ -125,7 +138,7 @@ export function Hero({
           </span>
           <div>
             <strong>Paystack Protected</strong>
-            <span>Card, Transfer or USSD · Safe &amp; private</span>
+            <span>Safe &amp; private checkout</span>
           </div>
         </div>
         <div className="retail-trust-item">
@@ -133,8 +146,10 @@ export function Hero({
             <RotateCcw size={20} />
           </span>
           <div>
-            <strong>3–5 Days Easy Return</strong>
-            <span>Faulty item? Fast WhatsApp replacement</span>
+            <strong>
+              {settings.returnWindowDaysMin}–{settings.returnWindowDaysMax} Days Easy Return
+            </strong>
+            <span>Faulty item? Message us on WhatsApp</span>
           </div>
         </div>
       </div>
