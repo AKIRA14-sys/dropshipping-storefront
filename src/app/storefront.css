@@ -6502,3 +6502,33 @@ textarea {
     transform: none !important;
   }
 }
+
+/* ── Phase 8: unverified variant data + PDP load error (TDD) ───────────── */
+.pdp-load-error {
+  max-width: 34rem;
+  margin: 4.5rem auto;
+  padding: 2rem 1.75rem;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 1rem;
+  text-align: center;
+}
+.pdp-load-error h1 {
+  font-size: 1.25rem;
+  margin: 0 0 0.65rem;
+}
+.pdp-load-error p {
+  color: var(--ink-soft, #475569);
+  margin: 0 0 1.15rem;
+}
+.add-button-unverified .add-button {
+  width: 100%;
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.add-button-unverified-note {
+  margin: 0.55rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--deal, #e11d48);
+}
+
