@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, BookOpenCheck, ChevronRight, PackageOpen, RotateCcw } from "lucide-react";
 import { formatAttributeValue, STRUCTURED_ATTRIBUTE_KEYS } from "@/lib/product-attributes";
 import { getCheckoutRuntimeStatus } from "@/lib/paystack";
-import { getProductBySlug, getRelatedProducts } from "@/lib/products";
+import { getProductBySlug, getProductDetailBySlug, getRelatedProducts } from "@/lib/products";
 import { getStoreReviews } from "@/lib/store-settings-server";
 import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_SETTINGS } from "@/lib/store-settings";
 import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
@@ -99,8 +99,29 @@ function AttributeList({ product }: { product: Product }) {
 
 export default async function ProductPage({ params }: { params: Params }) {
   const { slug } = await params;
-  const product = await getProductBySlug(slug);
-  if (!product) notFound();
+  const detail = await getProductDetailBySlug(slug);
+  if (detail.state === "not-found") notFound();
+  if (detail.state === "unavailable") {
+    // A database failure is an error state, not a 404: the product may well
+    // exist. Tell the customer honestly and offer a retry (regression 16).
+    return (
+      <div className="app-product-route">
+        <div className="section-wrap product-detail-page app-product-detail-page">
+          <section className="pdp-load-error" role="alert">
+            <h1>We couldn&apos;t load this product right now</h1>
+            <p>
+              There is a temporary problem reaching our catalogue — this item has not been removed. Please
+              refresh this page, or message us on WhatsApp and we&apos;ll confirm availability for you.
+            </p>
+            <Link href={`/products/${slug}`} className="button button-primary">
+              Try again
+            </Link>
+          </section>
+        </div>
+      </div>
+    );
+  }
+  const product = detail.product;
 
   const [relatedResult, checkoutStatus, reviews] = await Promise.all([
     getRelatedProducts(product.category_id, product.id, 4),

@@ -80,7 +80,10 @@ interface RawProductVariantRow {
   active?: unknown;
 }
 
-export function mapProduct(row: Record<string, unknown>): Product | null {
+export function mapProduct(
+  row: Record<string, unknown>,
+  opts?: { variantsUnverified?: boolean },
+): Product | null {
   const category = firstRelation(
     row.categories as RawCategoryRelation | RawCategoryRelation[] | null | undefined,
   );
@@ -243,6 +246,7 @@ export function mapProduct(row: Record<string, unknown>): Product | null {
     images: displayImages,
     variants,
     variant_options: variantOptions,
+    ...(opts?.variantsUnverified ? { variantsUnverified: true } : {}),
     attributes: rawAttributes,
     search_terms: rawSearchTerms,
     featured: row.featured === true,

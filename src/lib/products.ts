@@ -34,41 +34,96 @@ export interface PromotionsStreamResult {
 const VARIANT_OPTIONS_EMBED =
   ", product_variant_options(option_key,option_label,display_as,display_order,is_required,option_values,active)";
 
-const PRODUCT_SELECT =
-  "id, category_id, subcategory_id, slug, name, description, brand, price_ngn, compare_at_price_ngn, currency_code, image_url, stock_quantity, featured, is_new_arrival, active, attributes, search_terms, created_at, categories!inner(slug,name,active), subcategories(slug,name,active), product_images(id,image_url,alt_text,sort_order), product_variants(id,label,sku,options,price_ngn,stock_quantity,active)" +
-  VARIANT_OPTIONS_EMBED;
+const BASE_COLUMNS =
+  "id, category_id, subcategory_id, slug, name, description, brand, price_ngn, compare_at_price_ngn, currency_code, image_url, stock_quantity, featured, is_new_arrival, active, attributes, search_terms, created_at, categories!inner(slug,name,active), subcategories(slug,name,active)";
+const IMAGES_EMBED = ", product_images(id,image_url,alt_text,sort_order)";
+const VARIANTS_EMBED = ", product_variants(id,label,sku,options,price_ngn,stock_quantity,active)";
 
-const PRODUCT_SELECT_LEGACY = PRODUCT_SELECT.replace(VARIANT_OPTIONS_EMBED, "");
+/** Full select: gallery + variants + migration-012 normalised options. */
+const PRODUCT_SELECT = BASE_COLUMNS + IMAGES_EMBED + VARIANTS_EMBED + VARIANT_OPTIONS_EMBED;
+/** Migration 012 missing: keep variant rows, drop the normalised options embed. */
+const PRODUCT_SELECT_LEGACY = BASE_COLUMNS + IMAGES_EMBED + VARIANTS_EMBED;
+/** product_variants rejected (e.g. RLS 42501): variant data cannot be trusted. */
+const PRODUCT_SELECT_NO_VARIANTS = BASE_COLUMNS + IMAGES_EMBED;
+/** Last resort: base product columns only. */
+const PRODUCT_SELECT_BASE = BASE_COLUMNS;
 
-let variantOptionsSupported: boolean | null = null;
+interface CatalogSelectRung {
+  select: string;
+  /** True when this rung cannot load product_variants, so rows are unverified. */
+  variantsUnverified: boolean;
+}
+
+const SELECT_RUNGS: CatalogSelectRung[] = [
+  { select: PRODUCT_SELECT, variantsUnverified: false },
+  { select: PRODUCT_SELECT_LEGACY, variantsUnverified: false },
+  { select: PRODUCT_SELECT_NO_VARIANTS, variantsUnverified: true },
+  { select: PRODUCT_SELECT_BASE, variantsUnverified: true },
+];
+
+/** Process-lifetime hint so healthy databases pay for one select per query. */
+let preferredRung = 0;
+
+export interface CatalogSelectOutcome<T> {
+  data: T | null;
+  error: { message?: string; code?: string } | null;
+  /** True when the product_variants embed could not be loaded this request. */
+  variantsUnverified: boolean;
+}
 
 /**
- * Runs a catalog query, transparently dropping the migration-012 embed once if
- * the database predates it. The result is cached for the process lifetime.
+ * Chooses the next fallback rung after a failed select. Returns null when the
+ * error is unrelated to the embeds we can drop (e.g. the products table itself
+ * is denied) so callers surface a real error instead of an empty catalogue.
+ */
+function rungAfterError(rungIndex: number, error: { message?: string; code?: string }): number | null {
+  const message = error.message ?? "";
+  let next: number;
+  if (/product_variants/i.test(message)) next = 2;
+  else if (/product_variant_options/i.test(message)) next = Math.max(rungIndex + 1, 1);
+  else if (/product_images/i.test(message)) next = 3;
+  else if (error.code === "42P01") next = rungIndex + 1;
+  else return null;
+  if (next <= rungIndex || next >= SELECT_RUNGS.length) return null;
+  return next;
+}
+
+/**
+ * Runs a catalog query through the embed fallback ladder: full select → without
+ * migration-012 options → without product_variants (rows flagged
+ * variantsUnverified) → base columns. Non-embed failures are returned as errors,
+ * never disguised as empty results.
  */
 export async function selectWithVariantOptions<T>(
   run: (select: string) => PromiseLike<{ data: T | null; error: { message?: string; code?: string } | null }>,
-): Promise<{ data: T | null; error: { message?: string; code?: string } | null }> {
-  if (variantOptionsSupported !== false) {
-    const first = await run(PRODUCT_SELECT);
-    if (!first.error) {
-      variantOptionsSupported = true;
-      return first;
+): Promise<CatalogSelectOutcome<T>> {
+  let rungIndex = Math.min(preferredRung, SELECT_RUNGS.length - 1);
+  let lastError: { message?: string; code?: string } | null = null;
+  while (rungIndex < SELECT_RUNGS.length) {
+    const rung = SELECT_RUNGS[rungIndex] as CatalogSelectRung;
+    const result = await run(rung.select);
+    if (!result.error) {
+      preferredRung = rungIndex;
+      return { data: result.data, error: null, variantsUnverified: rung.variantsUnverified };
     }
-    if (!/product_variant_options/i.test(first.error.message ?? "")) return first;
-    variantOptionsSupported = false;
+    lastError = result.error;
+    const next = rungAfterError(rungIndex, result.error);
+    if (next === null) {
+      return { data: null, error: result.error, variantsUnverified: rung.variantsUnverified };
+    }
+    rungIndex = next;
   }
-  return run(PRODUCT_SELECT_LEGACY);
+  return { data: null, error: lastError, variantsUnverified: true };
 }
 
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_MAX_ITEMS = 5000;
 
-export function mapRows(rows: unknown[]): Product[] {
+export function mapRows(rows: unknown[], opts?: { variantsUnverified?: boolean }): Product[] {
   const products: Product[] = [];
   let dropped = 0;
   for (const row of rows) {
-    const product = mapProduct(row as Record<string, unknown>);
+    const product = mapProduct(row as Record<string, unknown>, opts);
     if (product) products.push(product);
     else dropped += 1;
   }
@@ -82,18 +137,28 @@ async function queryProductsByIds(ids: string[]): Promise<{ products: Product[];
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], failed: !isSupabaseConfigured() };
   if (!ids.length) return { products: [], failed: false };
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .in("id", ids)
-    .order("created_at", { ascending: false })
-    .limit(ids.length);
+  const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
+    (select) =>
+      supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .in("id", ids)
+        .order("created_at", { ascending: false })
+        .limit(ids.length) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>,
+  );
+  const { data, error } = outcome;
   if (error || !data) {
     if (error) console.error("Live catalog ID query failed", error.code || "unknown");
     return { products: [], failed: true };
   }
-  return { products: mapRows(data), failed: false };
+  return {
+    products: mapRows(data, { variantsUnverified: outcome.variantsUnverified }),
+    failed: false,
+  };
 }
 
 async function queryAllActiveProducts(
@@ -105,17 +170,19 @@ async function queryAllActiveProducts(
   const collected: Product[] = [];
   let fetchedRows = 0;
   for (let offset = 0; offset < CATALOG_MAX_ITEMS; offset += CATALOG_PAGE_SIZE) {
-    let query = supabase
-      .from("products")
-      .select(PRODUCT_SELECT)
-      .eq("active", true)
-      .eq("categories.active", true);
-    if (categorySlug) query = query.eq("categories.slug", categorySlug);
+    const outcome = await selectWithVariantOptions<Record<string, unknown>[]>((select) => {
+      let query = supabase.from("products").select(select).eq("active", true).eq("categories.active", true);
+      if (categorySlug) query = query.eq("categories.slug", categorySlug);
 
-    const { data, error } = await query
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: true })
-      .range(offset, offset + CATALOG_PAGE_SIZE - 1);
+      return query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(offset, offset + CATALOG_PAGE_SIZE - 1) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>;
+    });
+    const { data, error } = outcome;
 
     if (error || !data) {
       if (error) console.error("Live catalog query failed", error.code || "unknown");
@@ -123,7 +190,7 @@ async function queryAllActiveProducts(
     }
 
     fetchedRows += data.length;
-    collected.push(...mapRows(data));
+    collected.push(...mapRows(data, { variantsUnverified: outcome.variantsUnverified }));
     if (data.length < CATALOG_PAGE_SIZE) break;
   }
 
@@ -172,9 +239,19 @@ export async function getProductsByIds(ids: string[]): Promise<Product[] | null>
   return result.failed ? null : result.products;
 }
 
-export const getProductBySlug = cache(async (slug: string): Promise<Product | undefined> => {
+export type ProductDetailResult =
+  { state: "ready"; product: Product } | { state: "not-found" } | { state: "unavailable" };
+
+/**
+ * Tri-state product lookup: a database failure is reported as "unavailable" and
+ * only a genuinely absent product is "not-found" (regression scenario 16). Rows
+ * mapped through a degraded select carry `variantsUnverified` so purchases can
+ * be gated safely.
+ */
+export const getProductDetailBySlug = cache(async (slug: string): Promise<ProductDetailResult> => {
   const supabase = getSupabaseServerClient();
-  if (!supabase || !slug.trim()) return undefined;
+  if (!slug.trim()) return { state: "not-found" };
+  if (!supabase) return { state: "unavailable" };
   // The select string is dynamic, so Supabase's generated types cannot infer the
   // row shape — cast at the boundary and let mapProduct do the real narrowing.
   const query = (select: string) =>
@@ -188,12 +265,22 @@ export const getProductBySlug = cache(async (slug: string): Promise<Product | un
       data: Record<string, unknown> | null;
       error: { message?: string; code?: string } | null;
     }>;
-  const { data, error } = await selectWithVariantOptions<Record<string, unknown>>(query);
-  if (error || !data) {
-    if (error) console.error("Product slug lookup failed", error.code || "unknown");
-    return undefined;
+  const outcome = await selectWithVariantOptions<Record<string, unknown>>(query);
+  if (outcome.error) {
+    console.error("Product slug lookup failed", outcome.error.code || "unknown");
+    return { state: "unavailable" };
   }
-  return mapProduct(data as Record<string, unknown>) ?? undefined;
+  if (!outcome.data) return { state: "not-found" };
+  const product = mapProduct(outcome.data as Record<string, unknown>, {
+    variantsUnverified: outcome.variantsUnverified,
+  });
+  if (!product) return { state: "not-found" };
+  return { state: "ready", product };
+});
+
+export const getProductBySlug = cache(async (slug: string): Promise<Product | undefined> => {
+  const detail = await getProductDetailBySlug(slug);
+  return detail.state === "ready" ? detail.product : undefined;
 });
 
 export const getRelatedProducts = cache(
@@ -201,16 +288,22 @@ export const getRelatedProducts = cache(
     const supabase = getSupabaseServerClient();
     if (!categoryId) return { products: [], error: false };
     if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-    const { data, error } = await supabase
-      .from("products")
-      .select(PRODUCT_SELECT)
-      .eq("active", true)
-      .eq("categories.active", true)
-      .eq("category_id", categoryId)
-      .neq("id", excludeProductId)
-      .order("featured", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(limit);
+    const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+      (select) =>
+        supabase
+          .from("products")
+          .select(select)
+          .eq("active", true)
+          .eq("categories.active", true)
+          .eq("category_id", categoryId)
+          .neq("id", excludeProductId)
+          .order("featured", { ascending: false })
+          .order("created_at", { ascending: false })
+          .limit(limit) as unknown as PromiseLike<{
+          data: Record<string, unknown>[] | null;
+          error: { message?: string; code?: string } | null;
+        }>,
+    );
     if (error || !data) {
       if (error) console.error("Related products query failed", error.code || "unknown");
       return { products: [], error: true };
@@ -222,14 +315,20 @@ export const getRelatedProducts = cache(
 export const getFeaturedProducts = cache(async (limit = 8): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .eq("categories.active", true)
-    .eq("featured", true)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+    (select) =>
+      supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .eq("categories.active", true)
+        .eq("featured", true)
+        .order("created_at", { ascending: false })
+        .limit(limit) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>,
+  );
   if (error || !data) {
     if (error) console.error("Featured products query failed", error.code || "unknown");
     return { products: [], error: true };
@@ -240,14 +339,20 @@ export const getFeaturedProducts = cache(async (limit = 8): Promise<ProductsStre
 export const getNewArrivals = cache(async (limit = 24): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .eq("categories.active", true)
-    .eq("is_new_arrival", true)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+    (select) =>
+      supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .eq("categories.active", true)
+        .eq("is_new_arrival", true)
+        .order("created_at", { ascending: false })
+        .limit(limit) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>,
+  );
   if (error || !data) {
     if (error) console.error("New arrivals query failed", error.code || "unknown");
     return { products: [], error: true };
@@ -258,14 +363,20 @@ export const getNewArrivals = cache(async (limit = 24): Promise<ProductsStreamRe
 export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .eq("categories.active", true)
-    .not("compare_at_price_ngn", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+    (select) =>
+      supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .eq("categories.active", true)
+        .not("compare_at_price_ngn", "is", null)
+        .order("created_at", { ascending: false })
+        .limit(limit) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>,
+  );
   if (error || !data) {
     if (error) console.error("Offer products query failed", error.code || "unknown");
     return { products: [], error: true };
@@ -277,13 +388,19 @@ export const searchCatalogProducts = cache(async (query: string, limit = 100): P
   const supabase = getSupabaseServerClient();
   const trimmed = query.trim();
   if (!supabase || !trimmed) return null;
-  const { data, error } = await supabase
-    .from("products")
-    .select(PRODUCT_SELECT)
-    .eq("active", true)
-    .eq("categories.active", true)
-    .textSearch("search_document", trimmed, { type: "websearch", config: "simple" })
-    .limit(limit);
+  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+    (select) =>
+      supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .eq("categories.active", true)
+        .textSearch("search_document", trimmed, { type: "websearch", config: "simple" })
+        .limit(limit) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>,
+  );
   if (error || !data) {
     if (error) console.error("Product search query failed", error.code || "unknown");
     return null;
