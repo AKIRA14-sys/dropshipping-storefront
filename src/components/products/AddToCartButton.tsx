@@ -32,11 +32,29 @@ export function AddToCartButton({
   const [added, setAdded] = useState(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const available = selectedVariant
-    ? selectedVariant.stock_quantity
-    : product.variants.length
-      ? Math.max(...product.variants.map((variant) => variant.stock_quantity), 0)
-      : product.stock_quantity;
+  const preOrderReady = product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked;
+  const available = preOrderReady
+    ? 20
+    : selectedVariant
+      ? selectedVariant.stock_quantity
+      : product.variants.length
+        ? Math.max(...product.variants.map((variant) => variant.stock_quantity), 0)
+        : product.stock_quantity;
+  // Pre-order with a blocked configuration (Admin disabled it, global switch off
+  // or estimates invalid) is never purchasable and never presented as in-stock.
+  if (product.fulfilment?.type === "PRE_ORDER" && product.preOrderBlocked) {
+    return (
+      <div className={`add-button-wrap add-button-unverified ${compact ? "button-compact" : ""}`}>
+        <button type="button" className="button button-solid add-button" disabled aria-disabled="true">
+          Pre-Order is not available
+        </button>
+        <p className="add-button-unverified-note" role="status">
+          This item can&apos;t be pre-ordered right now. Please check back soon or message us and we&apos;ll
+          help with availability.
+        </p>
+      </div>
+    );
+  }
   // Purchase safety (Phase 8): when the catalog could not load product_variants
   // (e.g. a table permission failure), the absence of required colour/size
   // options cannot be trusted, so the add must be blocked with a clear signal.

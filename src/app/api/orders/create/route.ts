@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { CART_UUID_PATTERN } from "@/lib/cart-utils";
 import { validateOrderLines } from "@/lib/order-variant-validation";
+import {
+  parsePreOrderAckPayload,
+  readFulfilmentFromRow,
+  validatePreOrderCheckout,
+  type ProductFulfilment,
+} from "@/lib/preorder-contract";
+import { getPreOrderRuntime } from "@/lib/preorder-support";
 import { getCheckoutRuntimeStatus, initializePaystackTransaction, nairaToKobo } from "@/lib/paystack";
 import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
 import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/server";
@@ -24,6 +31,7 @@ interface CreateOrderBody {
   requestTestVideo?: unknown;
   deviceToken?: unknown;
   items?: unknown;
+  preOrder?: unknown;
   saveAddress?: unknown;
   addressLabel?: unknown;
 }
@@ -136,10 +144,75 @@ export async function POST(request: Request) {
     normalizedItems.push({ product_id: productId, variant_id: variantId, quantity });
   }
 
+  // Pre-order fulfilment truth (Part 2.4): read the database's fulfilment state
+  // for the requested products first. The client never decides what is
+  // pre-order; on the legacy schema every line behaves exactly as before.
+  const preOrderRuntime = (await getPreOrderRuntime()) ?? { supported: false, globalEnabled: false };
+  let preOrderPayload: {
+    acknowledgements: Array<{
+      product_id: string;
+      variant_id: string | null;
+      acknowledged: true;
+      ackText: string;
+    }>;
+  } | null = null;
+  const preOrderStockExempt = new Set<string>();
+  let fulfilmentByProduct = new Map<string, ProductFulfilment>();
+  if (preOrderRuntime.supported) {
+    const { data: fulfilmentRows } = await admin
+      .from("products")
+      .select(
+        "id,fulfilment_type,pre_order_enabled,pre_order_estimate_min_days,pre_order_estimate_max_days,pre_order_message",
+      )
+      .in(
+        "id",
+        normalizedItems.map((item) => item.product_id),
+      );
+    fulfilmentByProduct = new Map<string, ProductFulfilment>(
+      ((fulfilmentRows ?? []) as Array<Record<string, unknown>>).map((row) => [
+        String(row.id),
+        readFulfilmentFromRow(row),
+      ]),
+    );
+    for (const item of normalizedItems) {
+      const fulfilment = fulfilmentByProduct.get(item.product_id);
+      if (
+        fulfilment?.type === "PRE_ORDER" &&
+        fulfilment.preOrder?.enabled === true &&
+        preOrderRuntime.globalEnabled &&
+        fulfilment.preOrder.estimateMinDays !== null &&
+        fulfilment.preOrder.estimateMaxDays !== null &&
+        fulfilment.preOrder.estimateMinDays > 0 &&
+        fulfilment.preOrder.estimateMaxDays >= fulfilment.preOrder.estimateMinDays
+      ) {
+        preOrderStockExempt.add(item.product_id);
+      }
+    }
+    const gate = validatePreOrderCheckout(
+      normalizedItems.map((item) => ({
+        productId: item.product_id,
+        variantId: item.variant_id,
+        fulfilment: fulfilmentByProduct.get(item.product_id) ?? { type: "IN_STOCK", preOrder: null },
+      })),
+      parsePreOrderAckPayload(body.preOrder),
+      preOrderRuntime,
+    );
+    if (!gate.ok) {
+      return NextResponse.json(
+        { error: gate.error, code: gate.code ?? "pre_order_unavailable" },
+        { status: gate.code === "schema_unavailable" ? 503 : 400, headers: noStoreHeaders },
+      );
+    }
+    preOrderPayload = gate.payload ?? null;
+  }
+
   // Server-side variant + stock gate. The SQL RPC re-checks everything, but it
   // cannot say *which* option is wrong — this runs first so the customer gets a
   // precise message and no order row is written for an invalid selection.
-  const lineCheck = await validateOrderLines(admin, normalizedItems);
+  // Valid pre-order lines are exempt from local stock limits (supplier-ordered).
+  const lineCheck = await validateOrderLines(admin, normalizedItems, {
+    stockExemptProductIds: preOrderStockExempt,
+  });
   if (!lineCheck.ok) {
     return NextResponse.json(
       {
@@ -191,14 +264,18 @@ export async function POST(request: Request) {
     p_delivery: deliveryPayload,
     p_items: normalizedItems,
     p_profile_id: profileId,
+    // Only sent when the pre-order schema is live and acknowledged pre-order
+    // lines exist; pure in-stock carts keep the legacy call shape.
+    ...(preOrderPayload ? { p_pre_order: preOrderPayload } : {}),
   });
 
   if (rpcError || !rpcData) {
-    const status = rpcError?.code === "22023" ? 400 : 500;
-    const message =
-      rpcError?.code === "22023"
-        ? rpcError.message
-        : "We could not prepare your order right now. No payment was taken.";
+    // 22023 = validation refused, 42023 = pre-order acknowledgement gate.
+    const isValidationError = rpcError?.code === "22023" || rpcError?.code === "42023";
+    const status = isValidationError ? 400 : 500;
+    const message = isValidationError
+      ? rpcError.message
+      : "We could not prepare your order right now. No payment was taken.";
     return NextResponse.json({ error: message }, { status, headers: noStoreHeaders });
   }
 

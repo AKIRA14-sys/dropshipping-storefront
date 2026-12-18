@@ -34,6 +34,20 @@ export function CartItem({
           {product.name}
         </Link>
         {variantLabel && <span className="cart-variant-label">Option: {variantLabel}</span>}
+        {product.fulfilment?.type === "PRE_ORDER" &&
+          !product.preOrderBlocked &&
+          product.fulfilment.preOrder && (
+            <span className="cart-fulfilment-label">
+              Pre-Order · Ships from overseas
+              {product.fulfilment.preOrder.estimateMinDays !== null &&
+                product.fulfilment.preOrder.estimateMaxDays !== null && (
+                  <>
+                    {" — "}Estimated delivery: {product.fulfilment.preOrder.estimateMinDays}–
+                    {product.fulfilment.preOrder.estimateMaxDays} days
+                  </>
+                )}
+            </span>
+          )}
         <div className="cart-unit-price">{formatPrice(price, product.currency_code)}</div>
         <div className="cart-controls">
           <div className="quantity-control" aria-label={`Quantity for ${product.name}`}>

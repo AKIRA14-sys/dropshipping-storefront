@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isPaystackConfigured, verifyPaystackWebhookSignature } from "@/lib/paystack";
+import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -63,6 +64,10 @@ export async function POST(request: Request) {
       console.error("Paystack webhook finalization failed", error.code || "unknown");
       return NextResponse.json({ error: "Could not finalize order." }, { status: 500 });
     }
+
+    // Verified payment only (Part 2.5): advance pre-order items to
+    // "Pre-Order Confirmed - Waiting for Supplier Order". Idempotent.
+    await markPreOrderItemsConfirmedByReference(admin, reference);
 
     const result = finalized as { user_id?: string | null; stock_shortfall?: boolean } | null;
     if (result?.stock_shortfall) {
