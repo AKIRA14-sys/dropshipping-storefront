@@ -14,24 +14,39 @@ const supabaseMock = vi.hoisted(() => {
     queue: MockResponse[];
     fallback: MockResponse;
     selects: string[];
+    probeResponse: MockResponse;
+    globalResponse: MockResponse;
   } = {
     queue: [],
     fallback: { data: null, error: null },
     selects: [],
+    // Default: pre-order contract absent (today's database) — probe never
+    // consumes the scenario queue.
+    probeResponse: {
+      data: null,
+      error: { message: 'column "fulfilment_type" does not exist', code: "42703" },
+    },
+    globalResponse: { data: { pre_order_enabled: false }, error: null },
   };
   function chainable() {
+    let pendingProbe: MockResponse | null = null;
     const chain: unknown = new Proxy(function () {} as object, {
       get(_target, prop) {
         if (prop === "then") {
-          const response: MockResponse = state.queue.length
-            ? (state.queue.shift() as MockResponse)
-            : state.fallback;
+          const response: MockResponse = pendingProbe
+            ? pendingProbe
+            : state.queue.length
+              ? (state.queue.shift() as MockResponse)
+              : state.fallback;
+          pendingProbe = null;
           return (onFulfilled?: unknown, onRejected?: unknown) =>
             Promise.resolve(response).then(onFulfilled as never, onRejected as never);
         }
         if (prop === "select") {
           return (arg: string) => {
-            state.selects.push(String(arg));
+            if (String(arg) === "fulfilment_type") pendingProbe = state.probeResponse;
+            else if (String(arg) === "pre_order_enabled") pendingProbe = state.globalResponse;
+            else state.selects.push(String(arg));
             return chain;
           };
         }
