@@ -9,6 +9,7 @@ import {
 } from "@/lib/paystack";
 import { getStoreSettings } from "@/lib/store-settings-server";
 import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
+import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -259,6 +260,9 @@ export async function PUT(request: Request) {
           { status: 409, headers: noStoreHeaders },
         );
       }
+
+      // Verified payment only (Part 2.5): advance pre-order items if any.
+      await markPreOrderItemsConfirmedByReference(admin, reference);
 
       return NextResponse.json(
         { status: "paid", trackingCode: orderRow.tracking_code },

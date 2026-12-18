@@ -6,6 +6,7 @@ import { ArrowRight, Package } from "lucide-react";
 import { storeCurrency } from "@/config/store";
 import { useAuth } from "@/context/AuthContext";
 import { formatDate, formatPrice } from "@/lib/utils";
+import { preOrderStatusMeta } from "@/lib/preorder-contract";
 
 interface OrderSummary {
   id: string;
@@ -15,6 +16,7 @@ interface OrderSummary {
   total_amount_ngn: number;
   currency_code?: string;
   created_at: string;
+  order_items?: Array<{ fulfilment_type?: string | null; fulfilment_status?: string | null }>;
 }
 
 function humanize(value: string) {
@@ -37,7 +39,9 @@ export function OrderHistory() {
     async function fetchOrders() {
       const primary = await client!
         .from("orders")
-        .select("id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at")
+        .select(
+          "id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at,order_items(fulfilment_type,fulfilment_status)",
+        )
         .eq("user_id", userId!)
         .order("created_at", { ascending: false });
 
@@ -104,6 +108,17 @@ export function OrderHistory() {
               <div className="order-status-row">
                 <span className={`order-status status-${order.status}`}>{humanize(order.status)}</span>
                 <span className="payment-status">Payment: {humanize(order.payment_status)}</span>
+                {(order.order_items ?? [])
+                  .filter((item) => item.fulfilment_type === "PRE_ORDER" && item.fulfilment_status)
+                  .filter(
+                    (item, index, all) =>
+                      all.findIndex((other) => other.fulfilment_status === item.fulfilment_status) === index,
+                  )
+                  .map((item) => (
+                    <span key={item.fulfilment_status} className="payment-status preorder-history-chip">
+                      Pre-Order · {preOrderStatusMeta(item.fulfilment_status ?? "").label}
+                    </span>
+                  ))}
               </div>
             </div>
             <div className="order-history-end">

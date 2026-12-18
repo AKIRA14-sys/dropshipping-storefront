@@ -1,4 +1,5 @@
 import type { CategorySlug } from "@/types/category";
+import type { ProductFulfilment } from "@/lib/preorder-contract";
 
 export interface ProductMeasurement {
   value: number;
@@ -71,6 +72,13 @@ export interface Product {
    * Products flagged this way must not be purchasable until data is verified.
    */
   variantsUnverified?: boolean;
+  /**
+   * Fulfilment type + pre-order configuration (adapter contract). Absent fields
+   * map to legacy in-stock behaviour; see src/lib/preorder-contract.ts.
+   */
+  fulfilment?: ProductFulfilment;
+  /** True when a PRE_ORDER product cannot be sold (disabled/invalid config or global off). */
+  preOrderBlocked?: boolean;
   attributes: ProductAttributes;
   search_terms: string[];
   featured: boolean;

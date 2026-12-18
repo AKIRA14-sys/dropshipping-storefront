@@ -4,6 +4,8 @@ import { kebabCaseCategorySlug } from "@/data/categories";
 import type { StorePromotion } from "@/components/home/Promotions";
 import { isProductOnSale } from "@/lib/catalog-helpers";
 import { mapProduct } from "@/lib/product-mapper";
+import { PRE_ORDER_PRODUCT_COLUMNS } from "@/lib/preorder-contract";
+import { getPreOrderRuntime } from "@/lib/preorder-support";
 import type { Product } from "@/types/product";
 
 export { mapProduct };
@@ -39,14 +41,24 @@ const BASE_COLUMNS =
 const IMAGES_EMBED = ", product_images(id,image_url,alt_text,sort_order)";
 const VARIANTS_EMBED = ", product_variants(id,label,sku,options,price_ngn,stock_quantity,active)";
 
-/** Full select: gallery + variants + migration-012 normalised options. */
-const PRODUCT_SELECT = BASE_COLUMNS + IMAGES_EMBED + VARIANTS_EMBED + VARIANT_OPTIONS_EMBED;
-/** Migration 012 missing: keep variant rows, drop the normalised options embed. */
-const PRODUCT_SELECT_LEGACY = BASE_COLUMNS + IMAGES_EMBED + VARIANTS_EMBED;
-/** product_variants rejected (e.g. RLS 42501): variant data cannot be trusted. */
-const PRODUCT_SELECT_NO_VARIANTS = BASE_COLUMNS + IMAGES_EMBED;
-/** Last resort: base product columns only. */
-const PRODUCT_SELECT_BASE = BASE_COLUMNS;
+/**
+ * Pre-order contract columns (preorder-contract.ts) ride along the product
+ * selects ONLY while the shared DB carries them (cached probe). If a select
+ * ever rejects them the ladder strips them and retries, so today's database
+ * keeps working unchanged.
+ */
+let preOrderSelectEnabled = false;
+let preOrderGlobalEnabled = false;
+
+async function syncPreOrderState(): Promise<void> {
+  const runtime = await getPreOrderRuntime();
+  preOrderSelectEnabled = runtime.supported;
+  preOrderGlobalEnabled = runtime.globalEnabled;
+}
+
+function baseColumns(): string {
+  return preOrderSelectEnabled ? BASE_COLUMNS + ", " + PRE_ORDER_PRODUCT_COLUMNS : BASE_COLUMNS;
+}
 
 interface CatalogSelectRung {
   select: string;
@@ -54,12 +66,18 @@ interface CatalogSelectRung {
   variantsUnverified: boolean;
 }
 
-const SELECT_RUNGS: CatalogSelectRung[] = [
-  { select: PRODUCT_SELECT, variantsUnverified: false },
-  { select: PRODUCT_SELECT_LEGACY, variantsUnverified: false },
-  { select: PRODUCT_SELECT_NO_VARIANTS, variantsUnverified: true },
-  { select: PRODUCT_SELECT_BASE, variantsUnverified: true },
-];
+/** full → legacy(012 missing) → no-variants → base */
+const SELECT_RUNG_COUNT = 4;
+
+function buildSelectRungs(): CatalogSelectRung[] {
+  const base = baseColumns();
+  return [
+    { select: base + IMAGES_EMBED + VARIANTS_EMBED + VARIANT_OPTIONS_EMBED, variantsUnverified: false },
+    { select: base + IMAGES_EMBED + VARIANTS_EMBED, variantsUnverified: false },
+    { select: base + IMAGES_EMBED, variantsUnverified: true },
+    { select: base, variantsUnverified: true },
+  ];
+}
 
 /** Process-lifetime hint so healthy databases pay for one select per query. */
 let preferredRung = 0;
@@ -84,7 +102,7 @@ function rungAfterError(rungIndex: number, error: { message?: string; code?: str
   else if (/product_images/i.test(message)) next = 3;
   else if (error.code === "42P01") next = rungIndex + 1;
   else return null;
-  if (next <= rungIndex || next >= SELECT_RUNGS.length) return null;
+  if (next <= rungIndex || next >= SELECT_RUNG_COUNT) return null;
   return next;
 }
 
@@ -97,16 +115,32 @@ function rungAfterError(rungIndex: number, error: { message?: string; code?: str
 export async function selectWithVariantOptions<T>(
   run: (select: string) => PromiseLike<{ data: T | null; error: { message?: string; code?: string } | null }>,
 ): Promise<CatalogSelectOutcome<T>> {
-  let rungIndex = Math.min(preferredRung, SELECT_RUNGS.length - 1);
+  await syncPreOrderState();
+  let rungs = buildSelectRungs();
+  let rungIndex = Math.min(preferredRung, rungs.length - 1);
   let lastError: { message?: string; code?: string } | null = null;
-  while (rungIndex < SELECT_RUNGS.length) {
-    const rung = SELECT_RUNGS[rungIndex] as CatalogSelectRung;
+  let preOrderStripped = false;
+  while (rungIndex < rungs.length) {
+    const rung = rungs[rungIndex] as CatalogSelectRung;
     const result = await run(rung.select);
     if (!result.error) {
       preferredRung = rungIndex;
       return { data: result.data, error: null, variantsUnverified: rung.variantsUnverified };
     }
     lastError = result.error;
+    // Self-heal: a rejection of the pre-order columns (schema drift) strips them
+    // for this process and retries the same rung without them.
+    if (
+      !preOrderStripped &&
+      preOrderSelectEnabled &&
+      /fulfilment_type|pre_order_/i.test(result.error.message ?? "")
+    ) {
+      preOrderSelectEnabled = false;
+      preOrderGlobalEnabled = false;
+      preOrderStripped = true;
+      rungs = buildSelectRungs();
+      continue;
+    }
     const next = rungAfterError(rungIndex, result.error);
     if (next === null) {
       return { data: null, error: result.error, variantsUnverified: rung.variantsUnverified };
@@ -123,7 +157,10 @@ export function mapRows(rows: unknown[], opts?: { variantsUnverified?: boolean }
   const products: Product[] = [];
   let dropped = 0;
   for (const row of rows) {
-    const product = mapProduct(row as Record<string, unknown>, opts);
+    const product = mapProduct(row as Record<string, unknown>, {
+      ...opts,
+      preOrderGlobalEnabled,
+    });
     if (product) products.push(product);
     else dropped += 1;
   }
@@ -273,6 +310,7 @@ export const getProductDetailBySlug = cache(async (slug: string): Promise<Produc
   if (!outcome.data) return { state: "not-found" };
   const product = mapProduct(outcome.data as Record<string, unknown>, {
     variantsUnverified: outcome.variantsUnverified,
+    preOrderGlobalEnabled,
   });
   if (!product) return { state: "not-found" };
   return { state: "ready", product };

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, ImageOff, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "@/context/CartContext";
+import { FulfilmentNotice } from "@/components/cart/FulfilmentNotice";
 import { lineAvailableStock, linePrice } from "@/lib/cart-utils";
 import { lowestFreeShippingThreshold } from "@/lib/shipping";
 import { formatPrice } from "@/lib/utils";
@@ -377,6 +378,7 @@ export function CartDrawer() {
                 <strong>{formatPrice(sub.amount, sub.currencyCode)}</strong>
               </div>
             ))}
+            <FulfilmentNotice lines={items} />
             <p className="mini-cart-note">State delivery fee is calculated at checkout before payment.</p>
             <div className="mini-cart-cta-stack">
               <Link href="/checkout" className="button button-dark" onClick={() => setOpen(false)}>

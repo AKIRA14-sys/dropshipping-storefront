@@ -55,6 +55,9 @@ export function ProductCard({
             />
           )}
           <div className="product-badge-stack">
+            {product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked && (
+              <span className="preorder-badge">PRE-ORDER</span>
+            )}
             {onSale && discount > 0 && <span className="sale-badge">-{discount}%</span>}
             {!onSale && product.is_new_arrival && <span className="new-badge">New</span>}
           </div>

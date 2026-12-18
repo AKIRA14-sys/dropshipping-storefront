@@ -1,4 +1,5 @@
 import { kebabCaseCategorySlug } from "@/data/categories";
+import { isPreOrderPurchasable, readFulfilmentFromRow } from "@/lib/preorder-contract";
 import type {
   Product,
   ProductAttributes,
@@ -82,7 +83,7 @@ interface RawProductVariantRow {
 
 export function mapProduct(
   row: Record<string, unknown>,
-  opts?: { variantsUnverified?: boolean },
+  opts?: { variantsUnverified?: boolean; preOrderGlobalEnabled?: boolean },
 ): Product | null {
   const category = firstRelation(
     row.categories as RawCategoryRelation | RawCategoryRelation[] | null | undefined,
@@ -223,6 +224,8 @@ export function mapProduct(
     ? row.search_terms.filter((term): term is string => typeof term === "string")
     : [];
 
+  const fulfilment = readFulfilmentFromRow(row);
+
   return {
     id: String(row.id),
     slug: row.slug,
@@ -247,6 +250,11 @@ export function mapProduct(
     variants,
     variant_options: variantOptions,
     ...(opts?.variantsUnverified ? { variantsUnverified: true } : {}),
+    // Fulfilment contract (preorder-contract.ts): missing fields ⇒ legacy in-stock.
+    fulfilment,
+    ...(fulfilment.type === "PRE_ORDER"
+      ? { preOrderBlocked: !isPreOrderPurchasable(fulfilment, opts?.preOrderGlobalEnabled ?? true) }
+      : {}),
     attributes: rawAttributes,
     search_terms: rawSearchTerms,
     featured: row.featured === true,

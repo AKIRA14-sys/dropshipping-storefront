@@ -18,6 +18,9 @@ export function linePrice(line: CartLine): number {
 }
 
 export function lineAvailableStock(line: CartLine): number {
+  // Valid pre-order lines are not limited by physical stock (ordered from the
+  // supplier after payment); the standard 20-unit cart cap still applies.
+  if (line.product.fulfilment?.type === "PRE_ORDER" && !line.product.preOrderBlocked) return 20;
   const variant = line.variantId
     ? line.product.variants.find((item) => item.id === line.variantId)
     : undefined;
@@ -94,12 +97,19 @@ export function materializeCartLines(rows: StoredCartRow[], products: Product[])
       removedCount += 1;
       continue;
     }
-    const stock = variant?.stock_quantity ?? product.stock_quantity;
-    if (stock <= 0) {
+    // Unpublished/disabled/blocked lines can never be purchased — including
+    // pre-order lines whose configuration is currently unavailable.
+    if (product.preOrderBlocked) {
       removedCount += 1;
       continue;
     }
-    const quantity = Math.min(row.quantity, 20, stock);
+    const preOrderLine = product.fulfilment?.type === "PRE_ORDER";
+    const stock = variant?.stock_quantity ?? product.stock_quantity;
+    if (!preOrderLine && stock <= 0) {
+      removedCount += 1;
+      continue;
+    }
+    const quantity = Math.min(row.quantity, 20, preOrderLine ? 20 : stock);
     if (quantity < row.quantity) adjustedCount += 1;
     // Prefer the option values over the admin-entered label: the values are what
     // the customer actually clicked, and they survive label edits in Admin.
