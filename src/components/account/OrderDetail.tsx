@@ -7,6 +7,9 @@ import { storeCurrency } from "@/config/store";
 import { useAuth } from "@/context/AuthContext";
 import { DEFAULT_STORE_SETTINGS, formatWhatsAppHref } from "@/lib/store-settings";
 import { formatDate, formatPrice } from "@/lib/utils";
+import { FulfilmentTimeline } from "@/components/account/FulfilmentTimeline";
+import { TrackingPanel } from "@/components/account/TrackingPanel";
+import { NotificationLog } from "@/components/account/NotificationLog";
 
 interface OrderItem {
   id: string;
@@ -16,6 +19,17 @@ interface OrderItem {
   unit_price_ngn: number;
   line_total_ngn: number;
   currency_code?: string;
+  fulfilment_type?: string | null;
+  fulfilment_status?: string | null;
+  fulfilment_history?: unknown;
+  estimated_delivery_start?: string | null;
+  estimated_delivery_end?: string | null;
+  pre_order_message_snapshot?: string | null;
+  supplier_tracking_number?: string | null;
+  supplier_tracking_url?: string | null;
+  local_tracking_number?: string | null;
+  local_tracking_url?: string | null;
+  tracking_updated_at?: string | null;
 }
 
 interface Order {
@@ -74,10 +88,13 @@ export function OrderDetail({ orderId }: { orderId: string }) {
     }
     let cancelled = false;
     async function fetchOrder() {
+      // Explicit columns only: customer-facing fields exclusively. Internal
+      // admin notes and follow-up flags are never selected into a customer page.
       const primary = await client!
         .from("orders")
         .select(
-          "*,order_items(id,product_name,variant_label,quantity,unit_price_ngn,line_total_ngn,currency_code)",
+          "id,tracking_code,status,payment_status,payment_plan,subtotal_amount_ngn,shipping_fee_ngn,commitment_fee_ngn,amount_paid_ngn,balance_due_ngn,balance_payment_token,delivery_pin,promo_gift_label,rider_name,rider_phone,shipping_zone_name,delivery_address,delivery_city,delivery_state,total_amount_ngn,currency_code,created_at," +
+            "order_items(id,product_name,variant_label,quantity,unit_price_ngn,line_total_ngn,currency_code,fulfilment_type,fulfilment_status,fulfilment_history,estimated_delivery_start,estimated_delivery_end,pre_order_message_snapshot,supplier_tracking_number,supplier_tracking_url,local_tracking_number,local_tracking_url,tracking_updated_at)",
         )
         .eq("id", orderId)
         .eq("user_id", userId!)
@@ -201,8 +218,17 @@ export function OrderDetail({ orderId }: { orderId: string }) {
                 {item.product_name}
                 {item.variant_label ? ` (${item.variant_label})` : ""} × {item.quantity}
                 <small>{formatPrice(Number(item.unit_price_ngn), itemCurrency)} each</small>
+                {item.fulfilment_type === "PRE_ORDER" && (
+                  <small className="order-item-fulfilment">Pre-Order · Ships from overseas</small>
+                )}
               </span>
               <strong>{formatPrice(Number(item.line_total_ngn), itemCurrency)}</strong>
+              {item.fulfilment_type === "PRE_ORDER" && (
+                <div className="order-item-preorder-panels">
+                  <FulfilmentTimeline item={item} />
+                  <TrackingPanel item={item as unknown as Record<string, unknown>} />
+                </div>
+              )}
             </li>
           );
         })}
@@ -250,6 +276,8 @@ export function OrderDetail({ orderId }: { orderId: string }) {
           </div>
         </div>
       )}
+
+      <NotificationLog orderId={order.id} />
 
       <div className="order-detail-cta-row">
         {balanceDue > 0 && order.balance_payment_token && (
