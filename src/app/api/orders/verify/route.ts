@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isPaystackConfigured, verifyPaystackTransaction } from "@/lib/paystack";
+import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
 import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -116,6 +117,10 @@ export async function POST(request: Request) {
           { status: 409, headers: noStoreHeaders },
         );
       }
+
+      // Verified payment only (Part 2.5): advance pre-order items to
+      // "Pre-Order Confirmed - Waiting for Supplier Order".
+      await markPreOrderItemsConfirmedByReference(admin, reference);
 
       const finalizedObj = finalized as {
         stock_shortfall?: boolean;

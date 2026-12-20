@@ -6564,3 +6564,330 @@ textarea {
   font-size: 0.78rem;
   color: var(--ink-soft, #475569);
 }
+
+/* ── Pre-order integration (014) ─────────────────────────────────────── */
+.preorder-badge {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--cream);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.preorder-banner {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--cream);
+}
+.preorder-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.preorder-banner-title {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--cream);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.preorder-banner-flag {
+  color: var(--orange-dark);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+.preorder-banner-estimate {
+  margin: 8px 0 4px;
+  font-weight: 600;
+}
+.preorder-banner-message,
+.preorder-banner-range {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.preorder-banner-blocked {
+  border-left-color: var(--orange-dark);
+}
+.cart-fulfilment-label {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.cart-fulfilment-notice {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--blush);
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+.checkout-preorder-ack-section {
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.checkout-preorder-ack-section h3 {
+  margin: 0 0 10px;
+}
+.preorder-ack-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  cursor: pointer;
+}
+.preorder-ack-card input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-top: 2px;
+}
+.preorder-ack-text {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+.preorder-ack-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.fulfilment-timeline {
+  width: 100%;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.fulfilment-estimate {
+  margin: 0 0 6px;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.fulfilment-message {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.fulfilment-delay-notice {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--blush);
+  color: var(--orange-dark);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.fulfilment-current {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+}
+.fulfilment-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fulfilment-step {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0 6px 20px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 0.82rem;
+  position: relative;
+}
+.fulfilment-step::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 11px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.fulfilment-step.is-done {
+  color: var(--ink);
+}
+.fulfilment-step.is-done::before {
+  background: var(--sage);
+  border: 2px solid var(--ink);
+}
+.fulfilment-step.is-current {
+  color: var(--ink);
+  font-weight: 700;
+}
+.fulfilment-step.is-current::before {
+  background: var(--orange);
+  border: 2px solid var(--ink);
+}
+.fulfilment-step.is-exception {
+  color: var(--orange-dark);
+  font-weight: 700;
+}
+.fulfilment-step.is-exception::before {
+  background: var(--orange-dark);
+}
+.fulfilment-step-at {
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.tracking-panel {
+  width: 100%;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+.tracking-fallback {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.tracking-latest {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tracking-updated {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.tracking-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+.tracking-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, monospace;
+}
+.tracking-number button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 3px 8px;
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: 0.72rem;
+}
+.tracking-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--orange-dark);
+  font-weight: 600;
+}
+.notification-log {
+  margin: 18px 0;
+}
+.notification-log ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.notification-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.8rem;
+}
+.notification-template {
+  font-weight: 600;
+}
+.notification-channel,
+.notification-status,
+.notification-recipient,
+.notification-when {
+  color: var(--muted);
+}
+.preorder-history-chip {
+  background: var(--cream);
+  border-radius: 8px;
+}
+.order-item-fulfilment {
+  display: block;
+}
+.order-item-preorder-panels {
+  flex-basis: 100%;
+}
+.pre-order-info-page {
+  max-width: 780px;
+  margin: 0 auto;
+  padding-bottom: 64px;
+}
+.pre-order-faq {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+.pre-order-faq article {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+.pre-order-faq h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 1.02rem;
+}
+.pre-order-faq p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+}
+@media (max-width: 640px) {
+  .preorder-banner-head {
+    gap: 8px;
+  }
+  .fulfilment-step {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preorder-ack-card {
+    padding: 10px;
+  }
+}

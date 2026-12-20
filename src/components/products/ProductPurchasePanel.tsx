@@ -18,6 +18,11 @@ import {
   Truck,
 } from "lucide-react";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
+import {
+  estimateDeliveryRange,
+  formatDeliveryRange,
+  PRE_ORDER_FALLBACK_MESSAGE,
+} from "@/lib/preorder-contract";
 import { DeliveryEstimator } from "@/components/products/DeliveryEstimator";
 import { ShareProductButton } from "@/components/products/ShareProductButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
@@ -65,9 +70,24 @@ export function ProductPurchasePanel({
     ? selection.variant
     : (product.variants.find((variant) => variant.id === simpleVariant) ?? null);
 
-  const baseAvailable = product.variants.length
-    ? product.variants.some((variant) => variant.stock_quantity > 0)
-    : product.stock_quantity > 0;
+  const preOrderReady = product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked;
+  const preOrderConfig = preOrderReady ? (product.fulfilment?.preOrder ?? null) : null;
+  const preOrderEstimateDays =
+    preOrderConfig !== null &&
+    preOrderConfig.estimateMinDays !== null &&
+    preOrderConfig.estimateMaxDays !== null
+      ? { min: preOrderConfig.estimateMinDays, max: preOrderConfig.estimateMaxDays }
+      : null;
+  const deliveryRange =
+    preOrderEstimateDays !== null
+      ? estimateDeliveryRange(new Date(), preOrderEstimateDays.min, preOrderEstimateDays.max)
+      : null;
+  const baseAvailable =
+    product.fulfilment?.type === "PRE_ORDER"
+      ? preOrderReady
+      : product.variants.length
+        ? product.variants.some((variant) => variant.stock_quantity > 0)
+        : product.stock_quantity > 0;
   const selectedPrice = variantPrice(selectedVariant, product);
   const comparePrice =
     selectedVariant?.price_ngn === null || selectedVariant?.price_ngn === undefined
@@ -80,7 +100,9 @@ export function ProductPurchasePanel({
     : product.stock_quantity;
   const stock = usesCombinations ? (selection.variant ? selection.variant.stock_quantity : null) : rawStock;
   const onSale = comparePrice !== null && comparePrice > selectedPrice;
-  const maxQuantity = stock === null ? 0 : Math.max(0, Math.min(20, stock));
+  // Pre-order lines are ordered from the supplier after payment: physical stock
+  // does not gate quantity, the standard 20-unit cap does.
+  const maxQuantity = preOrderReady ? 20 : stock === null ? 0 : Math.max(0, Math.min(20, stock));
 
   // A product is purchasable only when the *chosen* thing is valid.
   const hasChosen = usesCombinations
@@ -88,7 +110,7 @@ export function ProductPurchasePanel({
     : product.variants.length
       ? Boolean(selectedVariant)
       : true;
-  const canChooseQuantity = hasChosen && (stock ?? 0) > 0;
+  const canChooseQuantity = hasChosen && (preOrderReady || (stock ?? 0) > 0);
   const canDirectCheckout =
     checkoutEnabled &&
     product.currency_code.toUpperCase() === "NGN" &&
@@ -171,6 +193,7 @@ export function ProductPurchasePanel({
   }
 
   function availabilityText() {
+    if (preOrderReady) return "Available for Pre-Order";
     if (product.variantsUnverified) return "Option availability could not be verified";
     if (!baseAvailable) return "Out of stock right now";
     if (usesCombinations && !selectedVariant && selection.missing.length) {
@@ -216,6 +239,38 @@ export function ProductPurchasePanel({
         </div>
       )}
 
+      {product.fulfilment?.type === "PRE_ORDER" &&
+        (preOrderConfig ? (
+          <div className="preorder-banner" role="status">
+            <div className="preorder-banner-head">
+              <span className="preorder-banner-title">PRE-ORDER</span>
+              <span className="preorder-banner-flag">Ships from Overseas</span>
+            </div>
+            {preOrderEstimateDays && (
+              <p className="preorder-banner-estimate">
+                Delivery Estimate: {preOrderEstimateDays.min}–{preOrderEstimateDays.max} Days
+              </p>
+            )}
+            <p className="preorder-banner-message">
+              {preOrderConfig.message.trim() || PRE_ORDER_FALLBACK_MESSAGE}
+            </p>
+            {deliveryRange && <p className="preorder-banner-range">{formatDeliveryRange(deliveryRange)}</p>}
+            <p className="preorder-banner-range">
+              <Link href="/pre-order">How Pre-Orders work</Link>
+            </p>
+          </div>
+        ) : (
+          <div className="preorder-banner preorder-banner-blocked" role="status">
+            <div className="preorder-banner-head">
+              <span className="preorder-banner-title">PRE-ORDER</span>
+            </div>
+            <p className="preorder-banner-message">
+              Pre-Order is currently unavailable for this item. Please check back soon or contact us and
+              we&apos;ll help with availability.
+            </p>
+          </div>
+        ))}
+
       {!product.variantsUnverified && (
         <VariantSelector
           product={product}
@@ -237,9 +292,9 @@ export function ProductPurchasePanel({
       )}
 
       <p
-        className={`availability ${stock === 0 || !baseAvailable ? "availability-out" : ""} ${
-          isLowStock ? "availability-low" : ""
-        }`.trim()}
+        className={`availability ${
+          !preOrderReady && (stock === 0 || !baseAvailable) ? "availability-out" : ""
+        } ${isLowStock ? "availability-low" : ""}`.trim()}
         role="status"
       >
         {availabilityText()}
@@ -326,7 +381,7 @@ export function ProductPurchasePanel({
               product={product}
               selectedVariant={selectedVariant}
               quantity={quantity}
-              actionLabel="Add to Bag"
+              actionLabel={preOrderReady ? "Pre-Order Now" : "Add to Bag"}
               beforeAdd={handleAddToCart}
             />
           )}
@@ -356,26 +411,31 @@ export function ProductPurchasePanel({
         <ShareProductButton productName={product.name} slug={product.slug} />
       </div>
 
-      {/* Ibadan vs Outside Ibadan Clear Delivery Speed Box */}
-      <div className="pdp-ibadan-speed-card">
-        <div className="pdp-speed-row">
-          <Clock size={16} aria-hidden="true" />
-          <div>
-            <strong>Ibadan Local Dispatch ({storeSettings.storeLocation})</strong>
-            <p>{storeSettings.ibadanSameDayNote}</p>
+      {/* Ibadan vs Outside Ibadan Clear Delivery Speed Box — local delivery
+          promises never apply to overseas pre-order items. */}
+      {preOrderConfig === null && (
+        <>
+          <div className="pdp-ibadan-speed-card">
+            <div className="pdp-speed-row">
+              <Clock size={16} aria-hidden="true" />
+              <div>
+                <strong>Ibadan Local Dispatch ({storeSettings.storeLocation})</strong>
+                <p>{storeSettings.ibadanSameDayNote}</p>
+              </div>
+            </div>
+            <div className="pdp-speed-row">
+              <Truck size={16} aria-hidden="true" />
+              <div>
+                <strong>Outside Ibadan (Nationwide)</strong>
+                <p>{storeSettings.outsideIbadanDeliveryNote}</p>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="pdp-speed-row">
-          <Truck size={16} aria-hidden="true" />
-          <div>
-            <strong>Outside Ibadan (Nationwide)</strong>
-            <p>{storeSettings.outsideIbadanDeliveryNote}</p>
-          </div>
-        </div>
-      </div>
 
-      {product.currency_code.toUpperCase() === "NGN" && (
-        <DeliveryEstimator subtotalNgn={selectedPrice * quantity} />
+          {product.currency_code.toUpperCase() === "NGN" && (
+            <DeliveryEstimator subtotalNgn={selectedPrice * quantity} />
+          )}
+        </>
       )}
 
       <div className="pdp-warranty-strip">

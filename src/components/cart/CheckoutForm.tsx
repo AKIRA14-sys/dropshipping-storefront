@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { buildPreOrderAckText } from "@/lib/preorder-contract";
 import {
   ArrowLeft,
   ArrowRight,
@@ -70,6 +71,17 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
   const [saveAddress, setSaveAddress] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  // Pre-order acknowledgement (Part 2.4): one mandatory confirmation per
+  // pre-order line. The server re-validates this before any payable order
+  // exists; the checkbox is the customer-facing half of the same gate.
+  const preOrderLines = items.filter(
+    (line) => line.product.fulfilment?.type === "PRE_ORDER" && !line.product.preOrderBlocked,
+  );
+  const preOrderAckKey = (line: (typeof items)[number]) => `${line.product.id}:${line.variantId ?? ""}`;
+  const [preOrderAcks, setPreOrderAcks] = useState<Record<string, boolean>>({});
+  const preOrderAckComplete =
+    preOrderLines.length === 0 || preOrderLines.every((line) => preOrderAcks[preOrderAckKey(line)] === true);
 
   useEffect(() => {
     try {
@@ -281,6 +293,10 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
   async function handleCheckoutSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!client || !shippingQuote || nonNgnItems.length > 0) return;
+    if (!preOrderAckComplete) {
+      setError("Please confirm each Pre-Order acknowledgement before continuing.");
+      return;
+    }
 
     setSubmitting(true);
     setError("");
@@ -318,6 +334,21 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
             variantId: line.variantId,
             quantity: line.quantity,
           })),
+          ...(preOrderLines.length > 0
+            ? {
+                preOrder: {
+                  acknowledgements: preOrderLines.map((line) => ({
+                    productId: line.product.id,
+                    variantId: line.variantId,
+                    acknowledged: preOrderAcks[preOrderAckKey(line)] === true,
+                    ackText: buildPreOrderAckText(
+                      line.product.fulfilment?.preOrder?.estimateMinDays ?? 0,
+                      line.product.fulfilment?.preOrder?.estimateMaxDays ?? 0,
+                    ),
+                  })),
+                },
+              }
+            : {}),
           saveAddress: selectedAddressId === "new" && saveAddress,
           deviceToken: readAssistantDeviceToken(),
         }),
@@ -550,6 +581,45 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
               )}
             </div>
 
+            {/* Pre-order acknowledgement: mandatory per pre-order item, gated
+                server-side before any payable order exists. */}
+            {preOrderLines.length > 0 && (
+              <div className="checkout-preorder-ack-section">
+                <h3>Pre-Order acknowledgement</h3>
+                {preOrderLines.map((line) => {
+                  const config = line.product.fulfilment?.preOrder;
+                  const key = preOrderAckKey(line);
+                  const ackText = config
+                    ? buildPreOrderAckText(config.estimateMinDays ?? 0, config.estimateMaxDays ?? 0)
+                    : "";
+                  return (
+                    <label key={key} className="preorder-ack-card">
+                      <input
+                        type="checkbox"
+                        checked={preOrderAcks[key] === true}
+                        onChange={(event) =>
+                          setPreOrderAcks((prev) => ({ ...prev, [key]: event.target.checked }))
+                        }
+                        disabled={submitting}
+                      />
+                      <span>
+                        <strong>
+                          {line.product.name}
+                          {line.variantLabel ? ` (${line.variantLabel})` : ""}
+                        </strong>{" "}
+                        — Pre-Order
+                        <span className="preorder-ack-text">{ackText}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="preorder-ack-note">
+                  Each Pre-Order item needs its own confirmation before we can take payment. Estimates are not
+                  guaranteed dates. <Link href="/pre-order">How Pre-Orders work</Link>
+                </p>
+              </div>
+            )}
+
             {/* Payment Option Selector: Pay Now vs Pay on Delivery */}
             <div className="checkout-payment-section">
               <h3>
@@ -766,7 +836,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
             <button
               className="button button-dark checkout-pay-button"
               type="submit"
-              disabled={submitting || !shippingQuote}
+              disabled={submitting || !shippingQuote || !preOrderAckComplete}
             >
               {submitting ? (
                 "Opening Official NEXTVO Paystack…"

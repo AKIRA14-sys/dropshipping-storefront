@@ -5,6 +5,7 @@ import { ArrowRight, Heart, RefreshCw, ShoppingBag } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { CartItem } from "@/components/cart/CartItem";
+import { FulfilmentNotice } from "@/components/cart/FulfilmentNotice";
 import { CartSummary } from "@/components/cart/CartSummary";
 import { ProductGrid } from "@/components/products/ProductGrid";
 
@@ -142,6 +143,7 @@ export function CartExperience({ activeView }: { activeView: "bag" | "saved" }) 
                 />
               ))}
             </div>
+            <FulfilmentNotice lines={items} />
             <CartSummary currencySubtotals={currencySubtotals} />
           </div>
         </>

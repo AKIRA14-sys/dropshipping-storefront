@@ -87,7 +87,16 @@ function categoryActive(row: RawProductRow): boolean {
 export async function validateOrderLines(
   admin: SupabaseClient,
   items: { product_id: string; variant_id: string | null; quantity: number }[],
+  options?: {
+    /**
+     * Products whose lines are not limited by local stock: valid pre-order items
+     * (ordered from the supplier after payment). The caller builds this set from
+     * the database's fulfilment truth; it is empty on the legacy schema.
+     */
+    stockExemptProductIds?: ReadonlySet<string>;
+  },
 ): Promise<VariantValidationResult> {
+  const stockExempt = (productId: string) => options?.stockExemptProductIds?.has(productId) === true;
   const productIds = [...new Set(items.map((item) => item.product_id))];
 
   const { data, error } = await admin
@@ -157,7 +166,7 @@ export async function validateOrderLines(
 
     if (!item.variant_id) {
       const stock = Number(product.stock_quantity ?? 0);
-      if (stock < item.quantity) {
+      if (!stockExempt(item.product_id) && stock < item.quantity) {
         return {
           ok: false,
           failure: {
@@ -212,7 +221,7 @@ export async function validateOrderLines(
 
     const variantStock = Number(variant.stock_quantity ?? 0);
     const summary = optionSummary(variant.options, variant.label);
-    if (variantStock < item.quantity) {
+    if (!stockExempt(item.product_id) && variantStock < item.quantity) {
       return {
         ok: false,
         failure: {

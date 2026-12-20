@@ -1,6 +1,9 @@
 import type { Product } from "@/types/product";
 
 export function productHasStock(product: Product): boolean {
+  // Pre-order items are ordered from overseas after payment: physical stock of
+  // 0 does not make them unavailable, but a blocked configuration does.
+  if (product.fulfilment?.type === "PRE_ORDER") return !product.preOrderBlocked;
   return product.variants.length
     ? product.variants.some((variant) => variant.stock_quantity > 0)
     : product.stock_quantity > 0;

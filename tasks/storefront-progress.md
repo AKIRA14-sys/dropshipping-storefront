@@ -46,3 +46,23 @@
 - Full suite: 295/295 tests green (31 files) mid-cycle; final pipeline runs at
   SF-09. Payment-method copy ("USSD" etc.) audited: matches configured Paystack
   channel list in `src/lib/paystack.ts` (card/bank/ussd/bank_transfer) — kept.
+
+## Pre-order integration — PDP display complete (2026-12-12)
+- Data layer: migration 014 (proposed, NOT applied), contract+support libs, dynamic select ladder, fail-closed mapper. 62/62 unit tests incl. contract (12) + fallback/variants.
+- Display layer DONE (26/26: tests/components/preorder-display 9, tests/unit/preorder-cart 5, preorder-contract 12):
+  - ProductCard PRE-ORDER badge (never "Out of stock" for valid pre-order), blocked → no advertising.
+  - AddToCartButton: pre-order ignores stock (20-cap), keeps variant-required gate, blocked → "Pre-Order is not available" control.
+  - cart-utils: pre-order lines survive stock 0, blocked lines removed, lineAvailableStock=20 cap for pre-order.
+  - catalog-helpers productHasStock: pre-order = !blocked.
+  - ProductPurchasePanel: PRE-ORDER banner (Ships from Overseas + Delivery Estimate days + dynamic date range "(estimate, not a guaranteed date)" + admin message/fallback), "Available for Pre-Order" availability, "Pre-Order Now" CTA, local-delivery speed card + DeliveryEstimator hidden for pre-order (never advertise overseas as local).
+  - Test-mock lessons: fallback mock routes probe selects (fulfilment_type/pre_order_enabled) off-queue; jsdom panel tests need next/navigation mock + WishlistButton/QuickViewModal mocks.
+- NEXT: checkout ack checkbox (CheckoutForm) + /api/orders/create server-side ack validation + p_pre_order RPC payload (5-arg only when schema supported; fail-closed reject pre-order lines on legacy schema), verify/webhook post-payment transition to pre_order_confirmed, then Part 3 (timeline/tracking/notifications/FAQ) + QA.
+
+## Pre-order integration COMPLETE (2026-12-12)
+- Checkout (Part 2.4): validatePreOrderCheckout gate (9 tests) + /api/orders/create server gate (fulfilment truth → ack validation 42023/400/503 → p_pre_order only when schema live & pre-order lines exist) + validateOrderLines stock exemption + CheckoutForm per-item ack checkboxes block submit. 3 route tests.
+- Payment (Part 2.5): markPreOrderItemsConfirmed(ByReference) in preorder-support (5 tests), wired into verify + paystack webhook + balance routes AFTER finalize only; api-routes test asserts webhook triggers it.
+- Cart display (2.3): CartItem pre-order chip + FulfilmentNotice mixed-cart notice in drawer + CartExperience (4 tests).
+- Part 3: trackingDisplayFor/buildFulfilmentTimeline (7 tests, verbatim fallback, supplier vs Speedaf split, real-URLs-only); FulfilmentTimeline/TrackingPanel/NotificationLog components (7 tests); OrderDetail explicit-column select (admin_note exposure removed) + panels; OrderHistory pre-order chips; /pre-order FAQ page; CSS layer.
+- Pipeline GREEN: format→build→format:check→lint→typecheck→test = 357/357 in 38 files (baseline 295 + 62 pre-order).
+- QA: browser automation UNAVAILABLE (Playwright CDN + apt + electron downloads all blocked) → SSR QA via rebuilt /tmp/qa2/supabase-stub.mjs + qa-ssr.mjs across 3 scenarios: legacy 8/8, pre-order 14/14, global-off fail-closed 6/6 (28 checks). Interactive flows covered by vitest component suite.
+- Migration 014 = PROPOSED, NOT APPLIED (user applies by hand). Includes provisional per-item tracking columns (supplier_*/local_*/tracking_updated_at) for Admin reconciliation.
