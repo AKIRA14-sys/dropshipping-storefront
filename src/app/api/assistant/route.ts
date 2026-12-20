@@ -18,6 +18,19 @@ import {
 } from "@/lib/ai-profile-server";
 import { sanitizeProfilePatch, settingsFromStore } from "@/lib/ai-profile";
 import { birthdayGreeting, answerAsNezuko } from "@/lib/ai-respond";
+import { productToCard, type AssistantContext } from "@/lib/ai-context";
+import { buildProductContext } from "@/lib/ai-product-context";
+import { searchCatalog, type CatalogSearchFilters, type CatalogSearchSort } from "@/lib/ai-catalog-search";
+import {
+  CHECKOUT_EXPLANATION,
+  executeCartTool,
+  isBlockedCheckoutIntent,
+  parseCartIntent,
+  type AiCartLine,
+  type CartToolAction,
+} from "@/lib/ai-cart-tools";
+import type { AiProductCard } from "@/types/ai-assistant";
+import type { Product } from "@/types/product";
 import { isValidBirthday, isValidBirthYear, normalizeNigerianStateText } from "@/lib/ai-assistant-server";
 import {
   getActiveShippingZones,
@@ -40,7 +53,8 @@ import {
 import { birthdayCreditWindow } from "@/lib/ai-assistant";
 import { getCatalog } from "@/lib/products";
 import { getStoreSettings } from "@/lib/store-settings-server";
-import type { AiChatTurn } from "@/types/ai-assistant";
+import type { AiChatTurn, AiProfile } from "@/types/ai-assistant";
+import type { ShippingZone } from "@/types/shipping";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,6 +98,141 @@ interface AssistantBody {
   productSlug?: unknown;
   profile?: unknown;
   messageId?: unknown;
+  query?: unknown;
+  filters?: unknown;
+  sort?: unknown;
+  pageSize?: unknown;
+  excludeIds?: unknown;
+  cartItems?: unknown;
+}
+
+interface ChatCore {
+  reply: string;
+  products: AiProductCard[];
+  handoff: boolean;
+  source: "model" | "local";
+  cartAction?: CartToolAction;
+}
+
+/** Cart lines come from the real storefront cart; prices are never trusted. */
+function parseCartLines(raw: unknown): AiCartLine[] {
+  if (!Array.isArray(raw)) return [];
+  const lines: AiCartLine[] = [];
+  for (const entry of raw.slice(0, 30)) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const productId = typeof record.productId === "string" ? record.productId : "";
+    const variantId = typeof record.variantId === "string" ? record.variantId : null;
+    const quantity = Number(record.quantity ?? 0);
+    if (!productId || !Number.isFinite(quantity) || quantity < 1 || quantity > 99) continue;
+    lines.push({ productId, variantId, quantity: Math.floor(quantity) });
+  }
+  return lines;
+}
+
+/**
+ * Shared chat flow for both the database and demo handlers (Part 7 server
+ * layer): hard-blocks checkout/payment requests, serves validated cart tools
+ * that require customer confirmation, and builds real product-page context.
+ */
+async function runChatCore(args: {
+  storeSettings: Awaited<ReturnType<typeof getStoreSettings>>;
+  ai: ReturnType<typeof settingsFromStore>;
+  profile: AiProfile | null;
+  zones: ShippingZone[];
+  products: Product[];
+  body: AssistantBody;
+  message: string;
+  history: AiChatTurn[];
+}): Promise<ChatCore> {
+  const { storeSettings, ai, profile, zones, products, body, message, history } = args;
+
+  // Hard block (Part 7): NEZUKO never checkouts, orders, pays or purchases.
+  if (isBlockedCheckoutIntent(message)) {
+    return { reply: CHECKOUT_EXPLANATION, products: [], handoff: false, source: "local" };
+  }
+
+  const cartItems = parseCartLines(body.cartItems);
+  const slug = typeof body.productSlug === "string" ? body.productSlug.slice(0, 120) : "";
+  const viewed = slug ? products.find((product) => product.slug === slug) : undefined;
+  const productContext = viewed ? buildProductContext(viewed) : undefined;
+
+  const cartRequest = parseCartIntent(message);
+  if (cartRequest) {
+    if (!cartRequest.productQuery && productContext) cartRequest.productQuery = productContext.product.slug;
+    cartRequest.cartItems = cartItems;
+    const result = executeCartTool(cartRequest, products, cartItems);
+    return {
+      reply: result.message,
+      products: [],
+      handoff: false,
+      source: "local",
+      ...(result.action ? { cartAction: result.action } : {}),
+    };
+  }
+
+  const context: AssistantContext = {
+    settings: storeSettings,
+    ai,
+    profile,
+    zones,
+    products,
+    productContext,
+    page: {
+      path: typeof body.page === "string" ? body.page.slice(0, 200) : "/",
+      productSlug: slug || undefined,
+    },
+  };
+  const answer = await answerAsNezuko(context, message, history, { requestId: crypto.randomUUID() });
+  return {
+    reply: answer.reply,
+    products: answer.products,
+    handoff: answer.handoff,
+    source: answer.source,
+  };
+}
+
+/** Server-side catalogue search (Part 4) with strict input validation. */
+function runSearch(products: Product[], body: AssistantBody) {
+  const query = typeof body.query === "string" ? body.query.slice(0, 120) : "";
+  const raw = (body.filters && typeof body.filters === "object" ? body.filters : {}) as Record<
+    string,
+    unknown
+  >;
+  const filters: CatalogSearchFilters = {};
+  if (typeof raw.category === "string") filters.category = raw.category.slice(0, 60);
+  if (typeof raw.brand === "string") filters.brand = raw.brand.slice(0, 60);
+  const min = Number(raw.minPriceNgn);
+  if (Number.isFinite(min) && min >= 0) filters.minPriceNgn = min;
+  const max = Number(raw.maxPriceNgn);
+  if (Number.isFinite(max) && max >= 0) filters.maxPriceNgn = max;
+  if (raw.inStock === true) filters.inStock = true;
+  if (raw.preOrder === true || raw.preOrder === false) filters.preOrder = raw.preOrder;
+  for (const key of ["colours", "sizes"] as const) {
+    const values = Array.isArray(raw[key]) ? raw[key] : [];
+    const cleaned = values
+      .filter((value): value is string => typeof value === "string")
+      .slice(0, 6)
+      .map((value) => value.slice(0, 40))
+      .filter(Boolean);
+    if (cleaned.length) filters[key] = cleaned;
+  }
+  const sort = ["relevance", "price_asc", "price_desc", "newest"].includes(String(body.sort))
+    ? (body.sort as CatalogSearchSort)
+    : "relevance";
+  const page = Math.max(1, Number(body.page) || 1);
+  const pageSize = Math.max(1, Math.min(24, Number(body.pageSize) || 6));
+  const excludeIds = Array.isArray(body.excludeIds)
+    ? body.excludeIds.filter((id): id is string => typeof id === "string").slice(0, 100)
+    : [];
+  const result = searchCatalog(products, { query, filters, sort, page, pageSize, excludeIds });
+  return {
+    results: result.hits.map((hit) => ({ ...productToCard(hit.product), matchedTerms: hit.matchedTerms })),
+    total: result.total,
+    page: result.page,
+    pageSize: result.pageSize,
+    hasMore: result.hasMore,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -190,6 +339,27 @@ export async function POST(request: NextRequest) {
     return noStore({ ok: removed });
   }
 
+  if (action === "search") {
+    const [catalog] = await Promise.all([getCatalog()]);
+    const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
+    return noStore(runSearch(products, body));
+  }
+
+  if (action === "product-context") {
+    const catalog = await getCatalog();
+    const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
+    const slug = typeof body.productSlug === "string" ? body.productSlug.slice(0, 120) : "";
+    const found = products.find((product) => product.slug === slug);
+    if (!found) return noStore({ error: "Product not found." }, 404);
+    const context = buildProductContext(found);
+    return noStore({
+      name: found.name,
+      quickQuestions: context.quickQuestions,
+      fulfilmentLine: context.fulfilmentLine,
+      card: context.card,
+    });
+  }
+
   if (action !== "chat") return noStore({ error: "Unknown action." }, 400);
 
   const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
@@ -211,24 +381,9 @@ export async function POST(request: NextRequest) {
   const [catalog, zones] = await Promise.all([getCatalog(), getActiveShippingZones()]);
   const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
 
-  const answer = await answerAsNezuko(
-    {
-      settings: storeSettings,
-      ai,
-      profile,
-      zones,
-      products,
-      page: {
-        path: typeof body.page === "string" ? body.page.slice(0, 200) : "/",
-        productSlug: typeof body.productSlug === "string" ? body.productSlug.slice(0, 120) : undefined,
-      },
-    },
-    message,
-    history,
-    { requestId: crypto.randomUUID() },
-  );
+  const core = await runChatCore({ storeSettings, ai, profile, zones, products, body, message, history });
 
-  await Promise.all([saveTurn(profile.id, "user", message), saveTurn(profile.id, "assistant", answer.reply)]);
+  await Promise.all([saveTurn(profile.id, "user", message), saveTurn(profile.id, "assistant", core.reply)]);
   await touchProfile(profile.id);
 
   const [creditResult, credit] = await Promise.all([
@@ -237,10 +392,11 @@ export async function POST(request: NextRequest) {
   ]);
 
   return noStore({
-    reply: answer.reply,
-    products: answer.products,
-    handoff: answer.handoff,
-    source: answer.source,
+    reply: core.reply,
+    products: core.products,
+    handoff: core.handoff,
+    source: core.source,
+    ...(core.cartAction ? { cartAction: core.cartAction } : {}),
     credit: credit ?? creditResult.credit,
     whatsappNumber: storeSettings.whatsappNumber,
   });
@@ -254,6 +410,12 @@ async function demoHandler(
     productSlug?: unknown;
     profile?: unknown;
     messageId?: unknown;
+    query?: unknown;
+    filters?: unknown;
+    sort?: unknown;
+    pageSize?: unknown;
+    excludeIds?: unknown;
+    cartItems?: unknown;
   },
   action: string,
   deviceToken: string,
@@ -324,6 +486,27 @@ async function demoHandler(
     return noStore({ ok: demoDelete(deviceToken) });
   }
 
+  if (action === "search") {
+    const catalog = await getCatalog();
+    const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
+    return noStore(runSearch(products, body as AssistantBody));
+  }
+
+  if (action === "product-context") {
+    const catalog = await getCatalog();
+    const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
+    const slug = typeof body.productSlug === "string" ? body.productSlug.slice(0, 120) : "";
+    const found = products.find((product) => product.slug === slug);
+    if (!found) return noStore({ error: "Product not found." }, 404);
+    const context = buildProductContext(found);
+    return noStore({
+      name: found.name,
+      quickQuestions: context.quickQuestions,
+      fulfilmentLine: context.fulfilmentLine,
+      card: context.card,
+    });
+  }
+
   if (action !== "chat") return noStore({ error: "Unknown action." }, 400);
 
   const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
@@ -342,31 +525,26 @@ async function demoHandler(
   const [catalog, zones] = await Promise.all([getCatalog(), getActiveShippingZones()]);
   const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
 
-  const answer = await answerAsNezuko(
-    {
-      settings: storeSettings,
-      ai,
-      profile,
-      zones,
-      products,
-      page: {
-        path: typeof body.page === "string" ? body.page.slice(0, 200) : "/",
-        productSlug: typeof body.productSlug === "string" ? body.productSlug.slice(0, 120) : undefined,
-      },
-    },
+  const core = await runChatCore({
+    storeSettings,
+    ai,
+    profile,
+    zones,
+    products,
+    body: body as AssistantBody,
     message,
-    history.slice(-8),
-    { requestId: crypto.randomUUID() },
-  );
+    history: history.slice(-8),
+  });
 
   demoSaveTurn(deviceToken, "user", message);
-  demoSaveTurn(deviceToken, "assistant", answer.reply);
+  demoSaveTurn(deviceToken, "assistant", core.reply);
 
   return noStore({
-    reply: answer.reply,
-    products: answer.products,
-    handoff: answer.handoff,
-    source: answer.source,
+    reply: core.reply,
+    products: core.products,
+    handoff: core.handoff,
+    source: core.source,
+    ...(core.cartAction ? { cartAction: core.cartAction } : {}),
     credit: demoActiveCredit(deviceToken),
     whatsappNumber: storeSettings.whatsappNumber,
   });

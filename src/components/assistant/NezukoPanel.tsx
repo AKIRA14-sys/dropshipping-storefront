@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Cake, Gift, Phone, Send, Sparkles, X } from "lucide-react";
+import { Cake, Gift, Mic, Phone, Send, Sparkles, X } from "lucide-react";
 import {
   MANUAL_CALL_EVENT,
   ONBOARDED_EVENT,
@@ -28,7 +28,22 @@ import {
   EMPTY_ONBOARDING,
   type OnboardingValues,
 } from "@/components/assistant/NezukoOnboarding";
+import { NezukoSettings } from "@/components/assistant/NezukoSettings";
 import type { AiChatTurn, AiCredit, AiMessage, AiProductCard, AiProfile } from "@/types/ai-assistant";
+
+interface ProductPageInfo {
+  name: string;
+  quickQuestions: string[];
+  fulfilmentLine: string;
+}
+
+interface PendingCartAction {
+  type: "add" | "remove" | "update";
+  productId: string;
+  variantId: string | null;
+  quantity: number;
+  summary: string;
+}
 
 interface Props {
   assistantName: string;
@@ -39,7 +54,7 @@ interface Props {
   onClose: () => void;
 }
 
-type Tab = "chat" | "inbox";
+type Tab = "chat" | "inbox" | "settings";
 
 interface ChatBubble extends AiChatTurn {
   id: string;
@@ -69,7 +84,7 @@ export function NezukoPanel({
 }: Props) {
   const pathname = usePathname();
   const { user } = useAuth();
-  const { addItem } = useCart();
+  const { addItem, removeItem, setQuantity, items: cartItems } = useCart();
 
   const [deviceToken, setDeviceToken] = useState("");
   const [ready, setReady] = useState(false);
@@ -85,6 +100,9 @@ export function NezukoPanel({
   const [editing, setEditing] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [addedSlug, setAddedSlug] = useState("");
+  const [productInfo, setProductInfo] = useState<ProductPageInfo | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingCartAction | null>(null);
+  const [lastQuery, setLastQuery] = useState("");
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const productSlug = useMemo(() => {
@@ -140,6 +158,31 @@ export function NezukoPanel({
     body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
   }, [bubbles, tab, editing, sending]);
 
+  // Product-page mode: keep NEZUKO's product context in step with navigation.
+  useEffect(() => {
+    if (!productSlug || !deviceToken) {
+      setProductInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const { ok, json } = await post({ action: "product-context", productSlug });
+      if (!cancelled && ok && json && typeof json.name === "string") {
+        setProductInfo({
+          name: json.name,
+          quickQuestions: Array.isArray(json.quickQuestions) ? (json.quickQuestions as string[]) : [],
+          fulfilmentLine: typeof json.fulfilmentLine === "string" ? json.fulfilmentLine : "",
+        });
+      } else if (!cancelled) {
+        setProductInfo(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productSlug, deviceToken]);
+
   useEffect(() => {
     saveChatHistory(bubbles.slice(-24).map(({ role, content }) => ({ role, content })));
   }, [bubbles]);
@@ -155,18 +198,67 @@ export function NezukoPanel({
     const history: AiChatTurn[] = bubbles.slice(-8).map(({ role, content }) => ({ role, content }));
     setBubbles((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", content: clean }]);
 
+    // "Show more" continues the previous catalogue search without repeating
+    // products already shown (Part 5).
+    if (/^(show me )?more( options| results| products)?[.!]?$|^show more$/i.test(clean) && lastQuery) {
+      const seen = bubbles.flatMap((bubble) => (bubble.products ?? []).map((card) => card.id));
+      const { ok, json } = await post({
+        action: "search",
+        query: lastQuery,
+        excludeIds: seen,
+        pageSize: 6,
+      });
+      setSending(false);
+      if (!ok || !json) {
+        setError("NEZUKO could not load more options just now.");
+        return;
+      }
+      const more = (json.results as (AiProductCard & { matchedTerms?: string[] })[]) ?? [];
+      setBubbles((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: more.length
+            ? `Here are more options for "${lastQuery}":`
+            : `That's everything I found for "${lastQuery}" right now.`,
+          products: more.map(({ matchedTerms: _matched, ...card }) => card),
+        },
+      ]);
+      return;
+    }
+
+    setLastQuery(clean);
     const { ok, json } = await post({
       action: "chat",
       message: clean,
       history,
       page: pathname ?? "/",
       productSlug,
+      cartItems: cartItems.map((line) => ({
+        productId: line.product.id,
+        variantId: line.variantId ?? null,
+        quantity: line.quantity,
+      })),
     });
 
     if (!ok || !json) {
       setSending(false);
       setError("NEZUKO could not reply just now. Please use WhatsApp below.");
       return;
+    }
+
+    const cartAction = json.cartAction as PendingCartAction | undefined;
+    if (cartAction && cartAction.type) {
+      setPendingAction({
+        type: cartAction.type,
+        productId: cartAction.productId,
+        variantId: cartAction.variantId ?? null,
+        quantity: cartAction.quantity,
+        summary: String(json.reply ?? ""),
+      });
+    } else {
+      setPendingAction(null);
     }
 
     setBubbles((prev) => [
@@ -181,6 +273,60 @@ export function NezukoPanel({
     ]);
     if (json.credit) setCredit(json.credit as AiCredit);
     setSending(false);
+  }
+
+  /** Applies a server-validated cart action to the real storefront cart. */
+  async function confirmPendingAction() {
+    const action = pendingAction;
+    if (!action) return;
+    setPendingAction(null);
+    if (action.type === "remove") {
+      removeItem(action.productId, action.variantId);
+      setBubbles((prev) => [
+        ...prev,
+        { id: `sys-${Date.now()}`, role: "assistant", content: "Done — that item is out of your cart." },
+      ]);
+      return;
+    }
+    if (action.type === "update") {
+      setQuantity(action.productId, action.quantity, action.variantId);
+      setBubbles((prev) => [
+        ...prev,
+        { id: `sys-${Date.now()}`, role: "assistant", content: `Done — updated to ${action.quantity}.` },
+      ]);
+      return;
+    }
+    // add: re-verify against the live catalogue before touching the cart.
+    let product: Awaited<ReturnType<typeof verifyProducts>>[number] | undefined;
+    try {
+      [product] = await verifyProducts([action.productId]);
+    } catch {
+      product = undefined;
+    }
+    const variant =
+      product?.variants.find((candidate) => candidate.id === action.variantId) ??
+      product?.variants[0] ??
+      null;
+    const added = product ? await addItem(product, action.quantity, variant) : false;
+    setBubbles((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}`,
+        role: "assistant",
+        content: added
+          ? "Added to your cart ✅"
+          : "That item just changed — please open the product page to add it.",
+      },
+    ]);
+    if (!added) setError("That item could not be added. Please open the product page.");
+  }
+
+  function cancelPendingAction() {
+    setPendingAction(null);
+    setBubbles((prev) => [
+      ...prev,
+      { id: `sys-${Date.now()}`, role: "assistant", content: "Okay — I won't change your cart." },
+    ]);
   }
 
   async function saveOnboarding(values: OnboardingValues) {
@@ -349,6 +495,16 @@ export function NezukoPanel({
               My details
             </button>
           )}
+          {profile?.onboarded && (
+            <button
+              type="button"
+              className={tab === "settings" ? "is-active" : ""}
+              onClick={() => setTab("settings")}
+              aria-current={tab === "settings"}
+            >
+              Settings
+            </button>
+          )}
         </nav>
 
         {credit && (
@@ -394,6 +550,13 @@ export function NezukoPanel({
 
           {!showForm && tab === "chat" && (
             <>
+              {productInfo && (
+                <div className="nezuko-product-context">
+                  <strong>Ask {assistantName} about this product</strong>
+                  <span>{productInfo.name}</span>
+                  {productInfo.fulfilmentLine && <small>{productInfo.fulfilmentLine}</small>}
+                </div>
+              )}
               <div className="nezuko-thread" aria-live="polite">
                 {bubbles.length === 0 && (
                   <div className="nezuko-empty">
@@ -458,13 +621,30 @@ export function NezukoPanel({
                 <div aria-hidden="true" />
               </div>
 
+              {pendingAction && (
+                <div className="nezuko-confirm" role="group" aria-label="Confirm cart change">
+                  <button
+                    type="button"
+                    className="nezuko-confirm-yes"
+                    onClick={() => void confirmPendingAction()}
+                  >
+                    Confirm
+                  </button>
+                  <button type="button" className="nezuko-confirm-no" onClick={cancelPendingAction}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+
               {bubbles.length < 2 && (
                 <div className="nezuko-quick">
-                  {QUICK_PROMPTS.map((prompt) => (
-                    <button key={prompt} type="button" onClick={() => void send(prompt)} disabled={sending}>
-                      {prompt}
-                    </button>
-                  ))}
+                  {(productInfo?.quickQuestions?.length ? productInfo.quickQuestions : QUICK_PROMPTS).map(
+                    (prompt) => (
+                      <button key={prompt} type="button" onClick={() => void send(prompt)} disabled={sending}>
+                        {prompt}
+                      </button>
+                    ),
+                  )}
                 </div>
               )}
             </>
@@ -498,6 +678,8 @@ export function NezukoPanel({
             </div>
           )}
 
+          {!showForm && tab === "settings" && <NezukoSettings deviceToken={deviceToken} />}
+
           {error && <p className="nezuko-error">{error}</p>}
         </div>
 
@@ -518,6 +700,22 @@ export function NezukoPanel({
             />
             <button type="submit" disabled={sending || !input.trim()} aria-label="Send message">
               <Send size={17} />
+            </button>
+            <button
+              type="button"
+              className="nezuko-icon-btn nezuko-mic-btn"
+              aria-label="Ask by voice"
+              title="Ask by voice"
+              disabled={sending}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent(MANUAL_CALL_EVENT, {
+                    detail: { displayName: profile?.displayName ?? "" },
+                  }),
+                );
+              }}
+            >
+              <Mic size={17} />
             </button>
           </form>
         )}

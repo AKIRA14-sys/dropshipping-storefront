@@ -32,8 +32,9 @@ workspace level). Read the relevant SKILL.md before starting matching work.
 `sp-test-driven-development` (the operating TDD loop; `test-driven-development`
 from Addy Osmani is the complementary checklist) > `sp-systematic-debugging` for
 debugging (with `debugging-and-error-recovery` as reference) > `sp-requesting-code-review`
-+ `sp-receiving-code-review` for review flow (with `code-review-and-quality` as the
-quality checklist) > all other skills for their domains.
+
+- `sp-receiving-code-review` for review flow (with `code-review-and-quality` as the
+  quality checklist) > all other skills for their domains.
 
 ## 2. Development workflow (essential)
 
@@ -59,7 +60,7 @@ quality checklist) > all other skills for their domains.
 ## 3. Data honesty rules (hard requirements)
 
 - **No fake data ever**: no invented products, stock, prices, delivery fees or
-   timelines, promotions, return promises, testimonials, order counts or sales.
+  timelines, promotions, return promises, testimonials, order counts or sales.
 - Show operational promises only from configured store settings.
 - Empty catalogue → correct empty state; never fill sections with invented items.
 - Migration `013_nezuko_voice_and_usage.sql` is marked **NOT APPLIED**; never claim
