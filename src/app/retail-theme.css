@@ -6307,3 +6307,165 @@ body {
     font-size: 0.66rem;
   }
 }
+
+/* NEZUKO product-page mode + cart confirmation (2026-12-12 master upgrade) */
+.nezuko-product-context {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(124, 58, 237, 0.25);
+  border-radius: 12px;
+  background: rgba(124, 58, 237, 0.06);
+}
+.nezuko-product-context strong {
+  font-size: 0.82rem;
+  color: #6d28d9;
+}
+.nezuko-product-context span {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.nezuko-product-context small {
+  color: rgba(28, 25, 23, 0.65);
+  line-height: 1.35;
+}
+.nezuko-confirm {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px;
+}
+.nezuko-confirm button {
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.nezuko-confirm-yes {
+  background: #16a34a;
+  color: #fff;
+}
+.nezuko-confirm-no {
+  background: #fff;
+  color: #7c2d12;
+  border-color: rgba(124, 45, 18, 0.3);
+}
+.nezuko-mic-btn {
+  flex: 0 0 auto;
+}
+@media (max-width: 420px) {
+  .nezuko-product-context {
+    margin: 8px 10px 0;
+    padding: 8px 10px;
+  }
+  .nezuko-confirm {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+}
+
+/* NEZUKO settings area (Part 12) */
+.nezuko-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.nezuko-settings h3 {
+  margin: 6px 0 0;
+  font-size: 0.92rem;
+}
+.nezuko-settings-demo {
+  font-size: 0.78rem;
+  color: #92400e;
+  background: #fef3c7;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.nezuko-schedule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nezuko-schedule {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid rgba(28, 25, 23, 0.12);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+}
+.nezuko-schedule small {
+  display: block;
+  color: rgba(28, 25, 23, 0.62);
+  line-height: 1.35;
+}
+.nezuko-schedule-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nezuko-schedule-actions button {
+  border: 1px solid rgba(28, 25, 23, 0.18);
+  background: #fff;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.nezuko-schedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.nezuko-schedule-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.nezuko-schedule-form input,
+.nezuko-schedule-form select {
+  border: 1px solid rgba(28, 25, 23, 0.18);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 0.84rem;
+}
+.nezuko-schedule-row {
+  display: flex;
+  gap: 8px;
+}
+.nezuko-schedule-row label {
+  flex: 1;
+}
+.nezuko-switch {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px !important;
+}
+.nezuko-settings-save {
+  align-self: flex-start;
+  background: #6d28d9;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 9px 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 420px) {
+  .nezuko-schedule {
+    flex-direction: column;
+  }
+  .nezuko-schedule-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
