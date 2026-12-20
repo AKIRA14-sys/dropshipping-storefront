@@ -74,3 +74,9 @@
 - PR #23 (pre-order) MERGED by owner; branch rebased onto squashed main (ae016c9), tree identical.
 - Part 1 audit done: docs/nezuko-upgrade-audit.md. Baseline 357/357.
 - Waves: (1) catalogue search svc + product context + multi-recs + pre-order knowledge; (2) cart tools (server-validated, confirm-gated, checkout/payment hard-block); (3) product-page assistant UI (quick questions, chips); (4) onboarding/call/voice verify+fix; (5) Nezuko settings + scheduling (015 PROPOSED) + outgoing-call interface (provider requirement documented, never faked); (6) security + mobile pass + report.
+
+## NEZUKO Master Upgrade — COMPLETE (2026-12-12)
+- 5 commits b2268a9/4794f77/64124aa/bbccebb/f4286e9 pushed to arena/86111e79-dropshipping-storefront.
+- PR #24 OPEN (not auto-merged, per constraint). Pipeline ALL green: format:check, lint, typecheck, build, tests 391/391 in 43 files (34 new).
+- Shipped: searchCatalog (Part 4), product-context + modes (2/6/15), cart tools + checkout hard-block (7), panel product mode/confirm/show-more (2.2/5), schedules 015 PROPOSED + settings area + cron runner (12), telephony requirements doc (13: interface only, never faked), audit doc.
+- Gaps (honest): 015 not applied (user-side); outgoing calls need provider config; no browser-interactive tests in sandbox; live smoke used demo mode (search/checkout-block/cart flows verified).
