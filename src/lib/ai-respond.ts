@@ -94,6 +94,78 @@ function deliveryFeeLine(context: AssistantContext, stateRegion: string): string
   return naira(fee);
 }
 
+function localReply(reply: string): AssistantAnswer {
+  return { reply, products: [], handoff: false, source: "local" };
+}
+
+function variantOptionValues(product: Product, keyPattern: RegExp): string[] {
+  const values = new Set<string>();
+  for (const variant of product.variants) {
+    for (const [key, value] of Object.entries(variant.options ?? {})) {
+      if (keyPattern.test(key)) values.add(String(value));
+    }
+  }
+  return [...values];
+}
+
+/**
+ * Product-page quick answers straight from the real product record (Parts 2.2,
+ * 6, 15). Deterministic: colours, sizes, availability, pre-order and delivery
+ * questions about the viewed product are answered from confirmed data — never
+ * from model guesses or invented specs.
+ */
+function productLocalAnswer(context: AssistantContext, message: string): AssistantAnswer | null {
+  const productContext = context.productContext;
+  if (!productContext) return null;
+  const { product, fulfilmentLine } = productContext;
+  const text = message
+    .toLowerCase()
+    .replace(/[^a-z0-9\s?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const colours = variantOptionValues(product, /colou?r/i);
+  const sizes = variantOptionValues(product, /size/i);
+
+  if (colours.length && /(colou?rs?)/.test(text) && !/not (a )?colou?r/.test(text)) {
+    return localReply(`The ${product.name} comes in ${colours.join(", ")}.`);
+  }
+  if (sizes.length && /(sizes?|sizing)/.test(text)) {
+    return localReply(`The ${product.name} is available in ${sizes.join(", ")} sizes.`);
+  }
+  if (/pre ?order/.test(text)) {
+    return localReply(
+      product.fulfilment?.type === "PRE_ORDER"
+        ? `Yes — the ${product.name} is a Pre-Order item. ${fulfilmentLine}`
+        : `No — the ${product.name} is not on pre-order. ${fulfilmentLine}`,
+    );
+  }
+  if (
+    /(how long.*(deliver|arrive|get)|delivery take|delivery time|when will (it|this|my order))/.test(text)
+  ) {
+    return localReply(fulfilmentLine);
+  }
+  if (
+    /(is (this|it) (available|in stock)|in stock|availability|available|do you have (it|this))/.test(text)
+  ) {
+    const available =
+      product.fulfilment?.type === "PRE_ORDER" ? !product.preOrderBlocked : productHasStock(product);
+    if (available) {
+      const options = product.variants
+        .filter((variant) => variant.stock_quantity > 0)
+        .map((variant) => variant.label ?? Object.values(variant.options ?? {}).join(" / "))
+        .filter(Boolean);
+      return localReply(
+        `Yes — the ${product.name} is available${options.length ? ` (${options.slice(0, 4).join(", ")})` : ""}.`,
+      );
+    }
+    return localReply(
+      `The ${product.name} is currently out of stock in Nigeria. Ask me and I can suggest similar products.`,
+    );
+  }
+  return null;
+}
+
 type Intent =
   | "delivery"
   | "pod"
@@ -141,6 +213,10 @@ function detectIntent(message: string): Intent {
 }
 
 function localAnswer(context: AssistantContext, message: string, turns: AiChatTurn[]): AssistantAnswer {
+  // Product-page mode first: quick questions about the viewed product get
+  // answers straight from its real record before any general intent matching.
+  const productAnswer = productLocalAnswer(context, message);
+  if (productAnswer) return productAnswer;
   const intent = detectIntent(message);
   const { settings, ai, profile } = context;
   // Only greet by name when the profile name came from onboarding. Never echo a
@@ -313,21 +389,25 @@ function localAnswer(context: AssistantContext, message: string, turns: AiChatTu
     };
   }
 
-  // Product search
-  const matches = searchProducts(context.products, message, 3);
+  // Product search (Part 5: 3–6 real recommendations per answer)
+  const matches = searchProducts(context.products, message, 6);
   if (matches.length) {
     const best = matches[0];
     const price = productDisplayPrice(best);
     const budgetNote = profile?.budgetBand ? " It fits the budget you told me." : "";
+    const lead =
+      matches.length > 1
+        ? `I found ${matches.length} good options${matches.length >= 6 ? ' — say "show more" for additional matches' : ""}. Starting with ${best.name} at ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}:`
+        : `This one is a good match: ${best.name} is ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}, and it's in stock.${budgetNote} Want me to add it to your cart?`;
     return {
-      reply: `${prefix}${matches.length > 1 ? "I found a few options." : "This one is a good match:"} ${best.name} is ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}, and it's in stock.${budgetNote} Want me to add it to your cart?`,
+      reply: `${prefix}${lead}`,
       products: matches.map(productToCard),
       handoff: false,
       source: "local",
     };
   }
 
-  const fallbackPicks = rankProductsForProfile(context.products, profile, 3);
+  const fallbackPicks = rankProductsForProfile(context.products, profile, 4);
   if (fallbackPicks.length && (profile?.interestCategories.length || profile?.budgetBand)) {
     return {
       reply: `${prefix}I couldn't match that exactly. Based on what you like, these are in stock right now:`,
@@ -391,9 +471,9 @@ export async function answerAsNezuko(
     return local;
   }
 
-  const cards = (searched.length ? searched : rankProductsForProfile(context.products, context.profile, 3))
+  const cards = (searched.length ? searched : rankProductsForProfile(context.products, context.profile, 4))
     .filter((product) => productHasStock(product))
-    .slice(0, 3)
+    .slice(0, 6)
     .map(productToCard);
 
   return {

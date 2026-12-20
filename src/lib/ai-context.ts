@@ -13,6 +13,7 @@ import type { Product } from "@/types/product";
 import type { ShippingZone } from "@/types/shipping";
 import type { AiChatTurn, AiProductCard, AiProfile, AiSettings } from "@/types/ai-assistant";
 import type { StoreSettings } from "@/types/store-settings";
+import type { ProductContext } from "@/lib/ai-product-context";
 
 export interface AssistantContext {
   settings: StoreSettings;
@@ -21,6 +22,8 @@ export interface AssistantContext {
   zones: ShippingZone[];
   products: Product[];
   page?: { path: string; productSlug?: string };
+  /** Set when the shopper is on a product page (product-page mode). */
+  productContext?: ProductContext;
   turnstile?: number;
 }
 
@@ -176,7 +179,17 @@ export function buildSystemPrompt(context: AssistantContext, cardSlugs: Set<stri
     });
   if (catalogue.length) parts.push(`CURRENT CATALOGUE MATCHES:\n${catalogue.join("\n")}`);
 
-  if (context.page?.productSlug)
+  if (context.productContext) {
+    const { product, facts, fulfilmentLine } = context.productContext;
+    parts.push(
+      [
+        `PRODUCT FOCUS — the shopper is viewing this product right now: "${product.name}". Focus on this product and keep it as the main topic while questions are about it.`,
+        ...facts.map((line) => `- ${line}`),
+        `- Fulfilment: ${fulfilmentLine}`,
+        "Answer questions about this product using the facts above. General category knowledge may explain how such products work in principle, but never invent specifications, compatibility, warranty, accessories, battery life, materials, dimensions or performance for this product. If asked to compare products or find similar items, use only the catalogue facts provided here.",
+      ].join("\n"),
+    );
+  } else if (context.page?.productSlug)
     parts.push(`The shopper is currently viewing the product with slug "${context.page.productSlug}".`);
 
   return parts.join("\n\n").slice(0, 7000);
