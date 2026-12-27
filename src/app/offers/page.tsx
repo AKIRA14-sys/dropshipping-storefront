@@ -1,25 +1,22 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
-import { getCatalogState, getOfferProducts, getPromotions } from "@/lib/products";
-import type { CatalogState } from "@/lib/products";
+import { getOfferProducts, getPromotions } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { Promotions } from "@/components/home/Promotions";
-import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
+import { CatalogErrorState } from "@/components/products/CatalogEmptyState";
 
 export const metadata: Metadata = {
   title: "Deals and offers",
   description: "See current store-managed product offers and campaigns.",
 };
 export default async function OffersPage() {
-  const [baseState, offersResult, promotionsResult] = await Promise.all([
-    getCatalogState(),
-    getOfferProducts(200),
-    getPromotions(),
+  const [offersResult, promotionsResult] = await Promise.all([
+    getOfferProducts(200).catch(() => ({ products: [], error: true })),
+    getPromotions().catch(() => ({ promotions: [], error: true })),
   ]);
   const offers = offersResult.products;
   const promotions = promotionsResult.promotions;
-  const catalogState: CatalogState = offersResult.error ? "unavailable" : baseState;
   return (
     <section className="section-wrap page-section collection-page">
       <div className="page-intro">
@@ -29,9 +26,9 @@ export default async function OffersPage() {
           <p>Discounts are shown only where the live catalog contains a higher original price.</p>
         </div>
       </div>
-      <Promotions promotions={promotions} />
-      {catalogState !== "ready" ? (
-        <CatalogEmptyState state={catalogState} />
+      <Promotions promotions={promotions} error={promotionsResult.error} />
+      {offersResult.error ? (
+        <CatalogErrorState />
       ) : offers.length ? (
         <ProductGrid products={offers} />
       ) : (

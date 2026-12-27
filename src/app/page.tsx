@@ -6,7 +6,12 @@ import {
   getFeaturedProducts,
   getNewArrivals,
   getPromotions,
+  type CatalogResult,
+  type CatalogState,
+  type ProductsStreamResult,
+  type PromotionsStreamResult,
 } from "@/lib/products";
+import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_REVIEWS, DEFAULT_STORE_SETTINGS } from "@/lib/store-settings";
 import { getPromoRuntimeState, getStoreReviews, getStoreSettings } from "@/lib/store-settings-server";
 import { Hero } from "@/components/home/Hero";
 import { FirstOrdersBanner } from "@/components/home/FirstOrdersBanner";
@@ -19,6 +24,10 @@ import { IbadanTrustSection } from "@/components/home/IbadanTrustSection";
 import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
 import { ScrollReveal } from "@/components/layout/ScrollReveal";
 
+const unavailableCatalog: CatalogResult = { state: "unavailable", products: [] };
+const failedProducts: ProductsStreamResult = { products: [], error: true };
+const failedPromotions: PromotionsStreamResult = { promotions: [], error: true };
+
 export default async function HomePage() {
   const [
     catalog,
@@ -30,22 +39,42 @@ export default async function HomePage() {
     storeSettings,
     reviews,
   ] = await Promise.all([
-    getCatalog(),
-    getCategories(),
-    getPromotions(),
-    getFeaturedProducts(12),
-    getBestSellers(12),
-    getNewArrivals(8),
-    getStoreSettings(),
-    getStoreReviews(),
+    getCatalog().catch(() => unavailableCatalog),
+    getCategories().catch(() => ({ categories: [], error: true })),
+    getPromotions().catch(() => failedPromotions),
+    getFeaturedProducts(12).catch(() => failedProducts),
+    getBestSellers(12).catch(() => failedProducts),
+    getNewArrivals(8).catch(() => failedProducts),
+    getStoreSettings().catch(() => DEFAULT_STORE_SETTINGS),
+    getStoreReviews().catch(() => DEFAULT_STORE_REVIEWS),
   ]);
   const categories = categoriesResult.categories;
   const promotions = promotionsResult.promotions;
   const featured = featuredResult.products;
   const bestSellers = bestSellerResult.products;
   const arrivals = arrivalsResult.products;
-  const promo = await getPromoRuntimeState(storeSettings);
+  const promo = await getPromoRuntimeState(storeSettings).catch(() => DEFAULT_PROMO_RUNTIME);
   const spotlight = uniqueDepartmentSpotlight(bestSellers, featured, 8);
+  const featuredState: CatalogState = featuredResult.error
+    ? "unavailable"
+    : featured.length
+      ? "ready"
+      : "empty";
+  const bestSellerState: CatalogState = bestSellerResult.error
+    ? "unavailable"
+    : bestSellers.length
+      ? "ready"
+      : "empty";
+  const arrivalsState: CatalogState = arrivalsResult.error
+    ? "unavailable"
+    : arrivals.length
+      ? "ready"
+      : "empty";
+  const spotlightState: CatalogState = spotlight.length
+    ? "ready"
+    : featuredResult.error || bestSellerResult.error
+      ? "unavailable"
+      : catalog.state;
 
   return (
     <div className="nextvo-home">
@@ -55,6 +84,7 @@ export default async function HomePage() {
           products={spotlight}
           categories={categories}
           catalogState={catalog.state}
+          spotlightState={spotlightState}
           spotlightLabel={bestSellers.length ? "BEST SELLERS · CUSTOMERS LOVE THESE" : "FEATURED PICKS"}
           settings={storeSettings}
         />
@@ -68,10 +98,10 @@ export default async function HomePage() {
         />
       </ScrollReveal>
       <ScrollReveal>
-        <FeaturedProducts products={featured} />
+        <FeaturedProducts products={featured} state={featuredState} />
       </ScrollReveal>
       <ScrollReveal>
-        <Promotions promotions={promotions} />
+        <Promotions promotions={promotions} error={promotionsResult.error} />
       </ScrollReveal>
       <ScrollReveal>
         <ProductCollectionSection
@@ -82,6 +112,7 @@ export default async function HomePage() {
           linkLabel="Shop all new arrivals"
           variant="carousel"
           floatProducts
+          state={arrivalsState}
         />
       </ScrollReveal>
       <ScrollReveal>
@@ -91,6 +122,7 @@ export default async function HomePage() {
           products={bestSellers}
           href="/shop?sort=popular"
           linkLabel="View all best sellers"
+          state={bestSellerState}
         />
       </ScrollReveal>
       <ScrollReveal>

@@ -241,3 +241,82 @@ describe("product detail tri-state (regression 16)", () => {
     }
   });
 });
+
+describe("search result state and published-catalogue fallback", () => {
+  it("uses the shared matcher when the old FTS vector misses a category-only product", async () => {
+    supabaseMock.state.queue = [
+      { data: [], error: null },
+      {
+        data: [
+          variantRow({
+            id: "p-category",
+            slug: "wireless-audio-x7",
+            name: "Wireless Audio X7",
+            categories: { slug: "gaming", name: "Gaming", active: true },
+            subcategories: { slug: "gaming-headsets", name: "Gaming Headsets", active: true },
+            search_terms: [],
+          }),
+        ],
+        error: null,
+      },
+    ];
+    const { searchCatalogProductsWithState } = await freshProducts();
+    const result = await searchCatalogProductsWithState("gaming-headsets");
+
+    expect(result.state).toBe("ready");
+    expect(result.products.map((product) => product.id)).toEqual(["p-category"]);
+  });
+
+  it("merges category-only matches even when FTS returns a partial result set", async () => {
+    supabaseMock.state.queue = [
+      { data: [variantRow({ id: "p-name", name: "Gaming Headset" })], error: null },
+      {
+        data: [
+          variantRow({ id: "p-name", name: "Gaming Headset" }),
+          variantRow({
+            id: "p-category",
+            name: "Wireless Audio X7",
+            categories: { slug: "gaming", name: "Gaming", active: true },
+            subcategories: { slug: "gaming-headsets", name: "Gaming Headsets", active: true },
+            search_terms: [],
+          }),
+        ],
+        error: null,
+      },
+    ];
+    const { searchCatalogProductsWithState } = await freshProducts();
+    const result = await searchCatalogProductsWithState("gaming headsets");
+
+    expect(result.state).toBe("ready");
+    expect(result.products.map((product) => product.id).sort()).toEqual(["p-category", "p-name"]);
+  });
+
+  it("falls back when FTS fails and reports an error only when both searches fail", async () => {
+    supabaseMock.state.queue = [
+      { data: null, error: { message: "search_document is missing", code: "42703" } },
+      { data: [variantRow()], error: null },
+    ];
+    const { searchCatalogProductsWithState } = await freshProducts();
+    const recovered = await searchCatalogProductsWithState("camera");
+    expect(recovered.state).toBe("ready");
+    expect(recovered.products).toHaveLength(1);
+
+    supabaseMock.state.queue = [
+      { data: null, error: { message: "search unavailable", code: "XX000" } },
+      { data: null, error: { message: "catalog unavailable", code: "XX000" } },
+    ];
+    const { searchCatalogProductsWithState: searchAgain } = await freshProducts();
+    const failed = await searchAgain("camera");
+    expect(failed).toEqual({ state: "unavailable", products: [] });
+  });
+
+  it("does not map an explicitly inactive product into a result", async () => {
+    supabaseMock.state.queue = [
+      { data: [], error: null },
+      { data: [variantRow({ active: false })], error: null },
+    ];
+    const { searchCatalogProductsWithState } = await freshProducts();
+    const result = await searchCatalogProductsWithState("camera");
+    expect(result).toEqual({ state: "empty", products: [] });
+  });
+});
