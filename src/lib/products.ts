@@ -4,6 +4,7 @@ import { kebabCaseCategorySlug } from "@/data/categories";
 import type { StorePromotion } from "@/components/home/Promotions";
 import { isProductOnSale } from "@/lib/catalog-helpers";
 import { mapProduct } from "@/lib/product-mapper";
+import { matchesProductSearch } from "@/lib/product-search";
 import { PRE_ORDER_PRODUCT_COLUMNS } from "@/lib/preorder-contract";
 import { getPreOrderRuntime } from "@/lib/preorder-support";
 import type { Product } from "@/types/product";
@@ -79,8 +80,9 @@ function buildSelectRungs(): CatalogSelectRung[] {
   ];
 }
 
-/** Process-lifetime hint so healthy databases pay for one select per query. */
+/** Process-lifetime hints so healthy databases pay for one select per query. */
 let preferredRung = 0;
+let subcategoryEmbedAvailable = true;
 
 export interface CatalogSelectOutcome<T> {
   data: T | null;
@@ -120,14 +122,33 @@ export async function selectWithVariantOptions<T>(
   let rungIndex = Math.min(preferredRung, rungs.length - 1);
   let lastError: { message?: string; code?: string } | null = null;
   let preOrderStripped = false;
+  let subcategoryStripped = !subcategoryEmbedAvailable;
   while (rungIndex < rungs.length) {
     const rung = rungs[rungIndex] as CatalogSelectRung;
-    const result = await run(rung.select);
+    const select = subcategoryStripped
+      ? rung.select.replace(", subcategories(slug,name,active)", "")
+      : rung.select;
+    const result = await run(select);
     if (!result.error) {
       preferredRung = rungIndex;
+      subcategoryEmbedAvailable = !subcategoryStripped;
       return { data: result.data, error: null, variantsUnverified: rung.variantsUnverified };
     }
     lastError = result.error;
+    // Subcategory is optional for storefront visibility. If its relationship
+    // or permissions fail, retry the same verified product/variant select
+    // without that embed instead of failing the whole catalogue.
+    if (
+      !subcategoryStripped &&
+      /subcategor/i.test(result.error.message ?? "") &&
+      /relationship|permission|does not exist|42P01|42501|42703/i.test(
+        `${result.error.message ?? ""} ${result.error.code ?? ""}`,
+      )
+    ) {
+      subcategoryStripped = true;
+      subcategoryEmbedAvailable = false;
+      continue;
+    }
     // Self-heal: a rejection of the pre-order columns (schema drift) strips them
     // for this process and retries the same rung without them.
     if (
@@ -240,9 +261,9 @@ async function queryAllActiveProducts(
   return { products: collected, failed: false };
 }
 
-export const getCatalog = cache(async (): Promise<CatalogResult> => {
+export const getCatalog = cache(async (categorySlug?: string): Promise<CatalogResult> => {
   if (!isSupabaseConfigured()) return { state: "not-configured", products: [] };
-  const result = await queryAllActiveProducts();
+  const result = await queryAllActiveProducts(categorySlug?.trim() || undefined);
   if (result.failed) return { state: "unavailable", products: [] };
   return { state: result.products.length ? "ready" : "empty", products: result.products };
 });
@@ -422,28 +443,82 @@ export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStrea
   return { products: mapRows(data).filter(isProductOnSale), error: false };
 });
 
-export const searchCatalogProducts = cache(async (query: string, limit = 100): Promise<Product[] | null> => {
-  const supabase = getSupabaseServerClient();
-  const trimmed = query.trim();
-  if (!supabase || !trimmed) return null;
-  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
-    (select) =>
-      supabase
-        .from("products")
-        .select(select)
-        .eq("active", true)
-        .eq("categories.active", true)
-        .textSearch("search_document", trimmed, { type: "websearch", config: "simple" })
-        .limit(limit) as unknown as PromiseLike<{
-        data: Record<string, unknown>[] | null;
-        error: { message?: string; code?: string } | null;
-      }>,
-  );
-  if (error || !data) {
-    if (error) console.error("Product search query failed", error.code || "unknown");
-    return null;
+async function searchPublishedCatalogFallback(
+  query: string,
+  limit: number,
+  indexedProducts: Product[] = [],
+): Promise<CatalogResult> {
+  const result = await queryAllActiveProducts();
+  if (result.failed) {
+    // A successful indexed response is still useful when the secondary full
+    // catalogue read fails. Do not turn those verified rows into an error;
+    // only an entirely failed search is unavailable.
+    if (indexedProducts.length) {
+      return { state: "ready", products: indexedProducts.slice(0, limit) };
+    }
+    return { state: "unavailable", products: [] };
   }
-  return mapRows(data);
+
+  // FTS can be non-empty yet still miss category/subcategory terms because the
+  // legacy generated vector does not include those relations. Merge both
+  // sources instead of letting a partial FTS page suppress valid products.
+  const indexedIds = new Set(indexedProducts.map((product) => product.id));
+  const additionalProducts = result.products.filter(
+    (product) => !indexedIds.has(product.id) && matchesProductSearch(product, query),
+  );
+  const products = [...indexedProducts, ...additionalProducts].slice(0, limit);
+  return { state: products.length ? "ready" : "empty", products };
+}
+
+/**
+ * Search with an explicit result state. The old function returned null for both
+ * configuration/query failures and callers could not distinguish them from an
+ * empty result. The indexed query remains the fast path; if it is unavailable
+ * or its legacy vector misses a category-only match, the same published rows
+ * are matched with the shared utility. No inactive or inactive-category row is
+ * introduced by either path.
+ */
+export const searchCatalogProductsWithState = cache(
+  async (query: string, limit = 100): Promise<CatalogResult> => {
+    const supabase = getSupabaseServerClient();
+    const trimmed = query.trim();
+    if (!supabase) {
+      return { state: isSupabaseConfigured() ? "unavailable" : "not-configured", products: [] };
+    }
+    if (!trimmed) return { state: "ready", products: [] };
+    const requestedLimit = Number.isFinite(limit) ? Math.floor(limit) : 100;
+    const safeLimit = Math.max(1, Math.min(500, requestedLimit));
+    const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
+      (select) =>
+        supabase
+          .from("products")
+          .select(select)
+          .eq("active", true)
+          .eq("categories.active", true)
+          .textSearch("search_document", trimmed, { type: "websearch", config: "simple" })
+          .limit(safeLimit) as unknown as PromiseLike<{
+          data: Record<string, unknown>[] | null;
+          error: { message?: string; code?: string } | null;
+        }>,
+    );
+    if (outcome.error || !outcome.data) {
+      if (outcome.error) console.error("Product search query failed", outcome.error.code || "unknown");
+      return searchPublishedCatalogFallback(trimmed, safeLimit);
+    }
+
+    const products = mapRows(outcome.data, { variantsUnverified: outcome.variantsUnverified });
+    // Migration 006 predates category relationships in its generated vector.
+    // Always verify against published rows so both empty and partial FTS pages
+    // can recover category/subcategory/slug matches during rollout.
+    return searchPublishedCatalogFallback(trimmed, safeLimit, products);
+  },
+);
+
+/** Backwards-compatible array/null API for existing callers. */
+export const searchCatalogProducts = cache(async (query: string, limit = 100): Promise<Product[] | null> => {
+  if (!query.trim()) return null;
+  const result = await searchCatalogProductsWithState(query, limit);
+  return result.state === "unavailable" || result.state === "not-configured" ? null : result.products;
 });
 
 export async function getPromotions(): Promise<PromotionsStreamResult> {

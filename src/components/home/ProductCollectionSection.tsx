@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import type { Product } from "@/types/product";
+import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
+import { CatalogErrorState } from "@/components/products/CatalogEmptyState";
 import { HomeProductCarousel } from "@/components/home/HomeProductCarousel";
 
 export function ProductCollectionSection({
@@ -12,6 +14,7 @@ export function ProductCollectionSection({
   linkLabel,
   variant = "grid",
   floatProducts = false,
+  state = "ready",
 }: {
   title: string;
   eyebrow: string;
@@ -21,8 +24,9 @@ export function ProductCollectionSection({
   variant?: "grid" | "carousel";
   /** Stage 1 motion: float the tiles (new arrivals only; best sellers stay clean). */
   floatProducts?: boolean;
+  state?: CatalogState;
 }) {
-  if (!products.length) return null;
+  if (!products.length && state !== "unavailable") return null;
   return (
     <section className="collection-section section-wrap">
       <div className="collection-retail-shell">
@@ -35,7 +39,9 @@ export function ProductCollectionSection({
             {linkLabel} <ArrowRight size={15} />
           </Link>
         </div>
-        {variant === "carousel" ? (
+        {!products.length ? (
+          <CatalogErrorState />
+        ) : variant === "carousel" ? (
           <HomeProductCarousel ariaLabel={title.replace(/[.]+$/, "") + " products"}>
             <ProductGrid
               products={products}

@@ -5,22 +5,26 @@ import type { Product } from "@/types/product";
 import type { StoreSettings } from "@/types/store-settings";
 import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
-import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
+import { CatalogEmptyState, CatalogErrorState } from "@/components/products/CatalogEmptyState";
 import { CategoryArtwork } from "@/components/categories/CategoryArtwork";
 
 export function Hero({
   products,
   categories,
   catalogState,
+  spotlightState,
   spotlightLabel,
   settings,
 }: {
   products: Product[];
   categories: Category[];
   catalogState: CatalogState;
+  /** Featured/best-seller streams, independent of the full catalogue request. */
+  spotlightState?: CatalogState;
   spotlightLabel: string;
   settings: StoreSettings;
 }) {
+  const resolvedSpotlightState = spotlightState ?? catalogState;
   const featuredVisualCategories = [
     ...categories.filter((cat) => Boolean(cat.image_url)),
     ...categories.filter((cat) => !cat.image_url),
@@ -173,8 +177,10 @@ export function Hero({
         </div>
         {products.length ? (
           <ProductGrid products={products.slice(0, 8)} className="spotlight-rail" floatProducts />
+        ) : resolvedSpotlightState === "unavailable" ? (
+          <CatalogErrorState />
         ) : (
-          <CatalogEmptyState state={catalogState} compact />
+          <CatalogEmptyState state={resolvedSpotlightState} compact />
         )}
       </div>
     </section>

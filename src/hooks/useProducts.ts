@@ -5,10 +5,8 @@ import {
   productDisplayPrice,
   productHasStock,
 } from "@/lib/catalog-helpers";
-import {
-  extractFilterableAttributeEntries,
-  extractSearchableAttributeStrings,
-} from "@/lib/product-attributes";
+import { extractFilterableAttributeEntries } from "@/lib/product-attributes";
+import { matchesProductSearch } from "@/lib/product-search";
 import type { Product } from "@/types/product";
 
 export interface ProductFilters {
@@ -39,30 +37,8 @@ function attributeValuesForKey(product: Product, key: string): string[] {
 }
 
 export function filterAndSortProducts(products: Product[], filters: ProductFilters): Product[] {
-  const normalizedQuery = filters.query.trim().toLocaleLowerCase();
-  const queryTerms = normalizedQuery ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
-
   const result = products.filter((product) => {
-    const attributeSearch = extractSearchableAttributeStrings(product.attributes);
-    const variantSearch = product.variants.flatMap((variant) => [
-      variant.label,
-      ...Object.values(variant.options),
-    ]);
-    const searchable = [
-      product.name,
-      product.description,
-      product.brand,
-      product.category_name,
-      product.subcategory_name,
-      ...product.search_terms,
-      ...attributeSearch,
-      ...variantSearch,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
-
-    const matchesText = queryTerms.length === 0 || queryTerms.every((term) => searchable.includes(term));
+    const matchesText = matchesProductSearch(product, filters.query);
     const matchesCategory = filters.category === "all" || product.category_slug === filters.category;
     const matchesSubcategory = !filters.subcategory || product.subcategory_slug === filters.subcategory;
     const matchesCurrency =

@@ -10,7 +10,11 @@ import type { Category, Subcategory } from "@/types/category";
 import type { Product } from "@/types/product";
 import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
-import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
+import {
+  CatalogEmptyState,
+  CatalogErrorState,
+  CatalogLoadingState,
+} from "@/components/products/CatalogEmptyState";
 
 function uniqueValues(products: Product[], getter: (product: Product) => string | null) {
   return [...new Set(products.map(getter).filter((value): value is string => Boolean(value)))].sort((a, b) =>
@@ -20,8 +24,12 @@ function uniqueValues(products: Product[], getter: (product: Product) => string 
 
 const SORTS = ["featured", "newest", "popular", "price-low", "price-high", "name"];
 
+export type ProductResultsState<T> =
+  | { status: "idle" | "loading" | "success"; products: T[] }
+  | { status: "error"; products: T[]; error: Error };
+
 export function ShopBrowser({
-  products,
+  products: catalogProducts,
   categories,
   catalogState = "ready",
   initialCategory = "all",
@@ -29,6 +37,9 @@ export function ShopBrowser({
   initialQuery = "",
   initialSort = "featured",
   navigateOnCategorySelect = false,
+  resultsState,
+  onRetrySearch,
+  onQuerySubmit,
 }: {
   products: Product[];
   categories: Category[];
@@ -38,8 +49,13 @@ export function ShopBrowser({
   initialQuery?: string;
   initialSort?: string;
   navigateOnCategorySelect?: boolean;
+  /** Search has its own request state; it must not inherit a catalogue error. */
+  resultsState?: ProductResultsState<Product>;
+  onRetrySearch?: (query: string) => void;
+  onQuerySubmit?: (query: string) => void;
 }) {
   const router = useRouter();
+  const products = resultsState?.products ?? catalogProducts;
   const currencies = useMemo(
     () => uniqueValues(products, (product) => product.currency_code.toUpperCase()),
     [products],
@@ -197,6 +213,13 @@ export function ShopBrowser({
     setMaxPrice(nextMax);
   }
 
+  function clearQuery() {
+    setQuery("");
+    // SearchResults owns the server query. Clearing the visible keyword must
+    // also leave that result set rather than filtering the old response locally.
+    onQuerySubmit?.("");
+  }
+
   function clearFilters() {
     setCategory(navigateOnCategorySelect ? initialCategory : "all");
     setSubcategory("");
@@ -265,18 +288,31 @@ export function ShopBrowser({
         <label className="filter-label" htmlFor="shop-search">
           Search catalog
         </label>
-        <div className="filter-search">
-          <Search size={16} />
+        <form
+          className="filter-search"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onQuerySubmit?.(query);
+          }}
+        >
+          {onQuerySubmit ? (
+            <button type="submit" aria-label="Run search">
+              <Search size={16} />
+            </button>
+          ) : (
+            <Search size={16} />
+          )}
           <input
             id="shop-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Name, brand or keyword"
           />
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")} disabled={!query}>
+          <button type="button" aria-label="Clear search" onClick={clearQuery} disabled={!query}>
             <X size={14} />
           </button>
-        </div>
+        </form>
         <div className="filter-group">
           <h3>Departments</h3>
           <button
@@ -434,12 +470,7 @@ export function ShopBrowser({
               <>
                 {" "}
                 for <strong>“{query}”</strong>{" "}
-                <button
-                  className="clear-query"
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setQuery("")}
-                >
+                <button className="clear-query" type="button" aria-label="Clear search" onClick={clearQuery}>
                   <X size={13} />
                 </button>
               </>
@@ -461,7 +492,16 @@ export function ShopBrowser({
             </select>
           </label>
         </div>
-        {catalogState !== "ready" ? (
+        {resultsState?.status === "loading" ? (
+          <CatalogLoadingState label={initialQuery ? "Loading search results…" : "Loading products…"} />
+        ) : resultsState?.status === "error" ? (
+          <CatalogErrorState
+            search={Boolean(initialQuery)}
+            onRetry={onRetrySearch ? () => onRetrySearch(query) : undefined}
+          />
+        ) : !resultsState && catalogState === "unavailable" ? (
+          <CatalogErrorState />
+        ) : !resultsState && catalogState !== "ready" ? (
           <CatalogEmptyState state={catalogState} />
         ) : filtered.length ? (
           <ProductGrid products={filtered} />

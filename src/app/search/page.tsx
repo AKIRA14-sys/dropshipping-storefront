@@ -1,33 +1,46 @@
 import type { Metadata } from "next";
 import { ShopBrowser } from "@/components/products/ProductFilters";
+import { SearchResults } from "@/components/products/SearchResults";
 import { getCategories } from "@/lib/categories";
-import { getBestSellers, getCatalog, searchCatalogProducts } from "@/lib/products";
+import {
+  getBestSellers,
+  getCatalog,
+  searchCatalogProductsWithState,
+  type CatalogResult,
+} from "@/lib/products";
 
 export const metadata: Metadata = { title: "Search products", robots: { index: false, follow: true } };
-type SearchParams = Promise<{ q?: string; category?: string; sort?: string }>;
+type SearchParams = Promise<{ q?: string; category?: string; subcategory?: string; sort?: string }>;
+
+const unavailableCatalog: CatalogResult = { state: "unavailable", products: [] };
 
 export default async function SearchPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const query = params.q?.trim() || "";
-  const [catalog, ftsMatches, categoriesResult, bestSellerResult] = await Promise.all([
-    getCatalog(),
-    query ? searchCatalogProducts(query, 200) : Promise.resolve(null),
-    getCategories(),
-    getBestSellers(50),
+
+  // Start independent requests together. A query never needs the full catalogue;
+  // browse-all does, and each path has its own failure result.
+  const productRequest = query
+    ? searchCatalogProductsWithState(query, 200).catch(() => unavailableCatalog)
+    : getCatalog().catch(() => unavailableCatalog);
+  const [productResult, categoriesResult, bestSellerResult] = await Promise.all([
+    productRequest,
+    getCategories().catch(() => ({ categories: [], error: true })),
+    getBestSellers(50).catch(() => ({ products: [], error: true })),
   ]);
-  const categories = categoriesResult.categories;
-  const bestsellerRows = bestSellerResult.products;
-  const sales = new Map(bestsellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));
-  const combinedMap = new Map(catalog.products.map((product) => [product.id, product]));
-  for (const match of ftsMatches ?? []) {
-    if (!combinedMap.has(match.id)) combinedMap.set(match.id, match);
-  }
-  const products = [...combinedMap.values()].map((product) => ({
+
+  const sales = new Map(
+    bestSellerResult.products.map((product) => [product.id, product.paid_units_sold ?? 0]),
+  );
+  const products = productResult.products.map((product) => ({
     ...product,
     paid_units_sold: sales.get(product.id) ?? 0,
   }));
   const initialSort =
-    params.sort === "popular" && bestsellerRows.length ? "popular" : params.sort || "featured";
+    params.sort === "popular" && bestSellerResult.products.length ? "popular" : params.sort || "featured";
+  const initialStatus: "success" | "error" =
+    productResult.state === "unavailable" || productResult.state === "not-configured" ? "error" : "success";
+
   return (
     <div className="section-wrap page-section">
       <div className="page-intro">
@@ -41,14 +54,26 @@ export default async function SearchPage({ searchParams }: { searchParams: Searc
           </p>
         </div>
       </div>
-      <ShopBrowser
-        products={products}
-        catalogState={catalog.state}
-        categories={categories}
-        initialCategory={params.category || "all"}
-        initialQuery={query}
-        initialSort={initialSort}
-      />
+      {query ? (
+        <SearchResults
+          initialQuery={query}
+          initialProducts={products}
+          initialStatus={initialStatus}
+          categories={categoriesResult.categories}
+          initialCategory={params.category || "all"}
+          initialSubcategory={params.subcategory || ""}
+          initialSort={initialSort}
+        />
+      ) : (
+        <ShopBrowser
+          products={products}
+          catalogState={productResult.state}
+          categories={categoriesResult.categories}
+          initialCategory={params.category || "all"}
+          initialSubcategory={params.subcategory || ""}
+          initialSort={initialSort}
+        />
+      )}
     </div>
   );
 }

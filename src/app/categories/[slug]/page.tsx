@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { notFound } from "next/navigation";
 import { CategoryArtwork } from "@/components/categories/CategoryArtwork";
-import { CatalogEmptyState } from "@/components/products/CatalogEmptyState";
+import { CatalogErrorState } from "@/components/products/CatalogEmptyState";
 import { ShopBrowser } from "@/components/products/ProductFilters";
 import { kebabCaseCategorySlug } from "@/data/categories";
 import { getCategories } from "@/lib/categories";
@@ -31,22 +31,27 @@ export default async function CategoryPage({
   params: Params;
   searchParams: SearchParams;
 }) {
-  const [{ slug }, query, categoriesResult, catalog, bestSellerResult] = await Promise.all([
+  const [{ slug }, query, categoriesResult] = await Promise.all([
     params,
     searchParams,
-    getCategories(),
-    getCatalog(),
-    getBestSellers(50),
+    getCategories().catch(() => ({ categories: [], error: true })),
   ]);
   if (categoriesResult.error) {
     return (
       <div className="section-wrap page-section category-route">
-        <CatalogEmptyState state="unavailable" />
+        <CatalogErrorState />
       </div>
     );
   }
   const category = findCategory(categoriesResult.categories, slug);
   if (!category) notFound();
+
+  // Load only this department's published rows. Best-seller enrichment is
+  // optional and cannot turn a successful category response into an error.
+  const [catalog, bestSellerResult] = await Promise.all([
+    getCatalog(category.slug).catch(() => ({ state: "unavailable" as const, products: [] })),
+    getBestSellers(50).catch(() => ({ products: [], error: true })),
+  ]);
   const categories = categoriesResult.categories;
   const bestSellerRows = bestSellerResult.products;
   const sales = new Map(bestSellerRows.map((product) => [product.id, product.paid_units_sold ?? 0]));

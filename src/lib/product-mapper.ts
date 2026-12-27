@@ -85,6 +85,12 @@ export function mapProduct(
   row: Record<string, unknown>,
   opts?: { variantsUnverified?: boolean; preOrderGlobalEnabled?: boolean },
 ): Product | null {
+  // Queries already enforce active = true. Keep a second boundary check so a
+  // malformed/fallback response can never turn an explicitly inactive row into
+  // a storefront result. Older fixtures omit active; only an explicit false is
+  // a visibility failure.
+  if (row.active === false) return hideProduct(row, "product is inactive");
+
   const category = firstRelation(
     row.categories as RawCategoryRelation | RawCategoryRelation[] | null | undefined,
   );
