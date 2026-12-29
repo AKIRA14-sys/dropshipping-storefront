@@ -122,6 +122,7 @@ describe("ShopBrowser fallback category listings", () => {
       />,
     );
     expect(screen.getByText("Everyday Carry Tote")).toBeTruthy();
-    expect(screen.getAllByText("Home Living").length).toBeGreaterThanOrEqual(2);
+    // Cards no longer repeat the category; the filter chip still shows it.
+    expect(screen.getAllByText("Home Living").length).toBeGreaterThanOrEqual(1);
   });
 });

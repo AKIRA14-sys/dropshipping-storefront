@@ -20,6 +20,7 @@ import "./storefront.css";
 import "./retail-theme.css";
 import "../styles/motion.css";
 import "../styles/stage1-polish.css";
+import "../styles/storefront-calm.css";
 
 const indexingEnabled = canIndexSite();
 const baseUrl = getSiteUrl();

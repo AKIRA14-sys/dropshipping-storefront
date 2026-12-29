@@ -75,12 +75,16 @@ beforeEach(() => {
 });
 
 describe("pre-order product display", () => {
-  it("shows a PRE-ORDER badge and disclosure instead of an out-of-stock badge", () => {
+  it("shows a Pre-order badge instead of an out-of-stock badge", () => {
     render(<ProductCard product={createProduct({ fulfilment: preOrderFulfilment, stock_quantity: 0 })} />);
-    expect(screen.getByText("PRE-ORDER")).not.toBeNull();
-    expect(screen.getByText(/Ships from overseas/)).not.toBeNull();
-    expect(screen.getByText(/Estimated delivery: 14–25 days/)).not.toBeNull();
+    expect(screen.getByText("Pre-order")).not.toBeNull();
     expect(screen.queryByText("Out of stock")).toBeNull();
+  });
+
+  it("keeps the long pre-order disclosure off the card (it lives on the product page)", () => {
+    render(<ProductCard product={createProduct({ fulfilment: preOrderFulfilment, stock_quantity: 0 })} />);
+    expect(screen.queryByText(/Ships from overseas/)).toBeNull();
+    expect(screen.queryByText(/Estimated delivery: 14–25 days/)).toBeNull();
   });
 
   it("does not advertise a blocked pre-order as purchasable", () => {
@@ -91,12 +95,12 @@ describe("pre-order product display", () => {
         })}
       />,
     );
-    expect(screen.queryByText("PRE-ORDER")).toBeNull();
+    expect(screen.queryByText("Pre-order")).toBeNull();
   });
 
   it("keeps the in-stock presentation for regular products", () => {
     render(<ProductCard product={createProduct({ stock_quantity: 0 })} />);
-    expect(screen.queryByText("PRE-ORDER")).toBeNull();
+    expect(screen.queryByText("Pre-order")).toBeNull();
     expect(screen.getAllByText("Out of stock").length).toBeGreaterThanOrEqual(1);
   });
 });
@@ -177,7 +181,12 @@ describe("pre-order PDP experience", () => {
     render(
       <ProductPurchasePanel
         product={createProduct({
-          fulfilment: { ...preOrderFulfilment, minDeliveryDays: 10, maxDeliveryDays: 20, preorderMessage: "" },
+          fulfilment: {
+            ...preOrderFulfilment,
+            minDeliveryDays: 10,
+            maxDeliveryDays: 20,
+            preorderMessage: "",
+          },
           stock_quantity: 0,
         })}
       />,
@@ -231,7 +240,9 @@ describe("mixed-cart fulfilment display", () => {
 
   it("keeps in-stock lines free of pre-order labels", async () => {
     const { CartItem } = await import("@/components/cart/CartItem");
-    render(<CartItem line={makeLine({ stock_quantity: 5 })} onChangeQuantity={() => {}} onRemove={() => {}} />);
+    render(
+      <CartItem line={makeLine({ stock_quantity: 5 })} onChangeQuantity={() => {}} onRemove={() => {}} />,
+    );
     expect(screen.queryByText(/pre-order/i)).toBeNull();
     expect(screen.queryByText(/ships from overseas/i)).toBeNull();
   });
