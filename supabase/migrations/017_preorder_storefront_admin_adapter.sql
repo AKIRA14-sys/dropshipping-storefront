@@ -56,6 +56,30 @@ begin
     raise exception 'Obsolete migration 014 objects are present; do not apply 014 or 017 until an owner reviews and removes only the obsolete adapter artifacts.';
   end if;
 
+  -- Verify the expected existing checkout API.
+  if to_regprocedure(
+    'public.create_checkout_order(uuid,text,jsonb,jsonb,uuid)'
+  ) is null then
+    raise exception
+      'Expected five-argument checkout function is missing. Review before applying 017.';
+  end if;
+
+  -- Verify the existing Paystack finalizer.
+  if to_regprocedure(
+    'public.finalize_paid_paystack_order(text,bigint,text)'
+  ) is null then
+    raise exception
+      'Expected Paystack finalizer is missing. Review before applying 017.';
+  end if;
+
+  -- Never silently overwrite an independently installed payment ledger RPC.
+  if to_regprocedure(
+    'public.record_verified_paystack_payment(text,uuid,bigint,text)'
+  ) is not null then
+    raise exception
+      'Payment ledger RPC already exists. Review its implementation before applying 017.';
+  end if;
+
   if to_regclass('public.nextvo_order_item_fulfilment') is null
      or to_regclass('public.nextvo_order_fulfilment_events') is null
      or to_regclass('public.nextvo_verified_payments') is null
