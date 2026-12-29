@@ -17,7 +17,7 @@ vi.mock("@/lib/preorder-support", () => ({
   // Defaults to the legacy (no pre-order schema) behaviour so existing tests are
   // untouched; pre-order tests override per call.
   getPreOrderRuntime: async () => (await mockPreOrderRuntime()) ?? { supported: false },
-  detectPreOrderSupport: async () => ((await mockPreOrderRuntime())?.supported === true),
+  detectPreOrderSupport: async () => (await mockPreOrderRuntime())?.supported === true,
 }));
 
 vi.mock("@/lib/preorder-payment", () => ({

@@ -5,9 +5,27 @@ import { useEffect, useState } from "react";
 import { MessageCircle } from "lucide-react";
 import { formatWhatsAppHref } from "@/lib/store-settings";
 
+/**
+ * Shop flows keep one primary action (Shop, Add to bag, Buy now, Checkout). The floating
+ * WhatsApp bubble is hidden there so it never competes with those buttons. It stays on
+ * support pages (track, returns, account orders, and the rest).
+ */
+export function isWhatsAppHiddenOnRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return (
+    pathname === "/" ||
+    pathname === "/shop" ||
+    pathname.startsWith("/shop/") ||
+    pathname.startsWith("/products/") ||
+    pathname === "/cart" ||
+    pathname.startsWith("/cart/")
+  );
+}
+
 export function WhatsAppFloat({ whatsappNumber }: { whatsappNumber: string }) {
   const pathname = usePathname();
   const [message, setMessage] = useState("Hello NEXTVO, I want to make an enquiry / place an order.");
+  const hidden = isWhatsAppHiddenOnRoute(pathname);
 
   useEffect(() => {
     if (pathname.startsWith("/products/")) {
@@ -32,6 +50,8 @@ export function WhatsAppFloat({ whatsappNumber }: { whatsappNumber: string }) {
   }, [pathname]);
 
   const href = formatWhatsAppHref(whatsappNumber, message);
+
+  if (hidden) return null;
 
   return (
     <a

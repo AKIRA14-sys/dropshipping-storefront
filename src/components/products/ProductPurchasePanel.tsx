@@ -7,7 +7,6 @@ import {
   ArrowRight,
   Clock,
   Eye,
-  MessageCircle,
   Minus,
   Plus,
   QrCode,
@@ -92,8 +91,8 @@ export function ProductPurchasePanel({
   const baseAvailable = preOrder
     ? preOrderReady
     : product.variants.length
-        ? product.variants.some((variant) => variant.stock_quantity > 0)
-        : product.stock_quantity > 0;
+      ? product.variants.some((variant) => variant.stock_quantity > 0)
+      : product.stock_quantity > 0;
   const selectedPrice = variantPrice(selectedVariant, product);
   const comparePrice =
     selectedVariant?.price_ngn === null || selectedVariant?.price_ngn === undefined
@@ -204,7 +203,8 @@ export function ProductPurchasePanel({
   }
 
   function availabilityText() {
-    if (preOrder && !preOrderReady) return "Pre-Order is currently unavailable — paused or not accepting new orders";
+    if (preOrder && !preOrderReady)
+      return "Pre-Order is currently unavailable — paused or not accepting new orders";
     if (preOrderReady) return "Available for Pre-Order";
     if (product.variantsUnverified) return "Option availability could not be verified";
     if (!baseAvailable) return "Out of stock right now";
@@ -231,6 +231,57 @@ export function ProductPurchasePanel({
     } — ${formatPrice(selectedPrice, product.currency_code)} × ${quantity}.`,
   );
 
+  const addNode =
+    preOrder && !preOrderReady ? (
+      <button type="button" className="button button-outline add-button" disabled>
+        <ShoppingBag size={16} /> Pre-Order paused or unavailable
+      </button>
+    ) : !baseAvailable ? (
+      <button type="button" className="button button-outline add-button" disabled>
+        <ShoppingBag size={16} /> Out of stock
+      </button>
+    ) : !hasChosen ? (
+      <button
+        type="button"
+        className="button button-outline add-button"
+        onClick={() => void handleAddToCart()}
+      >
+        <ShoppingBag size={16} /> Choose an option
+      </button>
+    ) : (
+      <AddToCartButton
+        product={product}
+        selectedVariant={selectedVariant}
+        quantity={quantity}
+        actionLabel={preOrderReady ? "Pre-Order Now" : "Add to Bag"}
+        beforeAdd={handleAddToCart}
+      />
+    );
+  // Sticky mobile bar: Add to bag beside Buy now (or Pre-order now). Buy now uses the
+  // same handler as Pay Now, so the account gate, pre-order acknowledgement and checkout
+  // run exactly as on the cart path.
+  const buyNowDisabled = !canDirectCheckout || buyingPlan !== null;
+  const barAddNode =
+    (preOrder && !preOrderReady) || !baseAvailable ? (
+      addNode
+    ) : !hasChosen ? (
+      <button
+        type="button"
+        className="button button-outline add-button"
+        onClick={() => void handleAddToCart()}
+      >
+        <ShoppingBag size={16} /> Choose option
+      </button>
+    ) : (
+      <AddToCartButton
+        product={product}
+        selectedVariant={selectedVariant}
+        quantity={quantity}
+        actionLabel="Add to bag"
+        beforeAdd={handleAddToCart}
+      />
+    );
+
   return (
     <div className="purchase-panel">
       <div className="detail-price">
@@ -252,10 +303,7 @@ export function ProductPurchasePanel({
       )}
 
       {preOrder && (
-        <div
-          className={`preorder-banner ${preOrderReady ? "" : "preorder-banner-blocked"}`}
-          role="status"
-        >
+        <div className={`preorder-banner ${preOrderReady ? "" : "preorder-banner-blocked"}`} role="status">
           <div className="preorder-banner-head">
             <span className="preorder-banner-title">PRE-ORDER</span>
             <span className="preorder-banner-flag">
@@ -354,83 +402,71 @@ export function ProductPurchasePanel({
         </div>
       )}
 
-      {/* Two Ways to Pay + Add to Cart + WhatsApp Order */}
-      <div className="pdp-checkout-stack">
-        {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
-          <div className="pdp-two-pay-grid">
-            <button
-              type="button"
-              className="button button-dark"
-              disabled={!canDirectCheckout || buyingPlan !== null}
-              onClick={() => void handleQuickCheckout("pay_now")}
-            >
-              {buyingPlan === "pay_now" ? (
-                "Opening Checkout…"
-              ) : (
-                <>
-                  Pay Now <ArrowRight size={15} />
-                </>
-              )}
-            </button>
-
-            {storeSettings.podEnabled && (
+      {/* Inline purchase controls (desktop). On mobile the sticky bar below replaces them. */}
+      <div className="pdp-inline-purchase">
+        <div className="pdp-checkout-stack">
+          {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
+            <div className="pdp-two-pay-grid">
               <button
                 type="button"
-                className="button pdp-pod-btn"
+                className="button button-dark"
                 disabled={!canDirectCheckout || buyingPlan !== null}
-                onClick={() => void handleQuickCheckout("pay_on_delivery")}
+                onClick={() => void handleQuickCheckout("pay_now")}
               >
-                {buyingPlan === "pay_on_delivery" ? (
-                  "Opening POD…"
+                {buyingPlan === "pay_now" ? (
+                  "Opening Checkout…"
                 ) : (
                   <>
-                    <QrCode size={15} aria-hidden="true" /> Pay on Delivery
+                    Pay Now <ArrowRight size={15} />
                   </>
                 )}
               </button>
-            )}
-          </div>
-        ) : null}
 
-        <div className="pdp-secondary-cta-row">
-          {preOrder && !preOrderReady ? (
-            <button type="button" className="button button-outline add-button" disabled>
-              <ShoppingBag size={16} /> Pre-Order paused or unavailable
-            </button>
-          ) : !baseAvailable ? (
-            <button type="button" className="button button-outline add-button" disabled>
-              <ShoppingBag size={16} /> Out of stock
-            </button>
-          ) : !hasChosen ? (
-            <button
-              type="button"
-              className="button button-outline add-button"
-              onClick={() => void handleAddToCart()}
-            >
-              <ShoppingBag size={16} /> Choose an option above
-            </button>
-          ) : (
-            <AddToCartButton
-              product={product}
-              selectedVariant={selectedVariant}
-              quantity={quantity}
-              actionLabel={preOrderReady ? "Pre-Order Now" : "Add to Bag"}
-              beforeAdd={handleAddToCart}
-            />
-          )}
+              {storeSettings.podEnabled && !preOrder && (
+                <button
+                  type="button"
+                  className="button pdp-pod-btn"
+                  disabled={!canDirectCheckout || buyingPlan !== null}
+                  onClick={() => void handleQuickCheckout("pay_on_delivery")}
+                >
+                  {buyingPlan === "pay_on_delivery" ? (
+                    "Opening POD…"
+                  ) : (
+                    <>
+                      <QrCode size={15} aria-hidden="true" /> Pay on Delivery
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          ) : null}
 
-          <a
-            href={whatsappOrderHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="button whatsapp-solid-btn"
-          >
-            <MessageCircle size={16} aria-hidden="true" /> Order on WhatsApp
-          </a>
+          <div className="pdp-secondary-cta-row">{addNode}</div>
         </div>
       </div>
 
-      {storeSettings.podEnabled && (
+      <div className="pdp-mobile-bar" role="region" aria-label="Purchase">
+        {barAddNode}
+        {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
+          <button
+            type="button"
+            className="button button-dark pdp-mobile-buy"
+            disabled={buyNowDisabled || (preOrder && !preOrderReady)}
+            onClick={() => void handleQuickCheckout("pay_now")}
+          >
+            {buyingPlan === "pay_now" ? "Opening checkout…" : preOrder ? "Pre-order now" : "Buy now"}
+          </button>
+        ) : null}
+      </div>
+
+      <p className="pdp-whatsapp-help">
+        Need help?{" "}
+        <a href={whatsappOrderHref} target="_blank" rel="noopener noreferrer">
+          Chat with NEXTVO on WhatsApp
+        </a>
+      </p>
+
+      {storeSettings.podEnabled && !preOrder && (
         <p className="pdp-pod-explainer">
           <Eye size={14} aria-hidden="true" /> <strong>Pay on Delivery (Ibadan / Oyo):</strong> Confirm with a{" "}
           <strong>{formatPrice(storeSettings.commitmentFeeIbadanNgn, "NGN")}</strong> commitment fee

@@ -116,9 +116,11 @@ describe("pre-order local fee routes and webhook", () => {
         },
       },
     });
-    const res = await feeGet(new Request(`https://nextvo.shop/api/orders/preorder-fee?orderId=${ORDER}`, {
-      headers: { Authorization: "Bearer token" },
-    }));
+    const res = await feeGet(
+      new Request(`https://nextvo.shop/api/orders/preorder-fee?orderId=${ORDER}`, {
+        headers: { Authorization: "Bearer token" },
+      }),
+    );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { fee: Record<string, unknown> };
     expect(body.fee).toEqual({
@@ -132,9 +134,11 @@ describe("pre-order local fee routes and webhook", () => {
 
   it("does not reveal another customer's fee", async () => {
     tables({ orders: { data: { id: ORDER, user_id: OTHER } } });
-    const res = await feeGet(new Request(`https://nextvo.shop/api/orders/preorder-fee?orderId=${ORDER}`, {
-      headers: { Authorization: "Bearer token" },
-    }));
+    const res = await feeGet(
+      new Request(`https://nextvo.shop/api/orders/preorder-fee?orderId=${ORDER}`, {
+        headers: { Authorization: "Bearer token" },
+      }),
+    );
     expect(res.status).toBe(404);
   });
 
@@ -151,11 +155,13 @@ describe("pre-order local fee routes and webhook", () => {
       reference: REF,
     });
 
-    const res = await feePost(jsonRequest("https://nextvo.shop/api/orders/preorder-fee", {
-      orderId: ORDER,
-      amountNgn: 1,
-      amount: 1,
-    }));
+    const res = await feePost(
+      jsonRequest("https://nextvo.shop/api/orders/preorder-fee", {
+        orderId: ORDER,
+        amountNgn: 1,
+        amount: 1,
+      }),
+    );
     expect(res.status).toBe(201);
     const [rpcName, rpcArgs] = mockRpc.mock.calls[0] as [string, Record<string, unknown>];
     expect(rpcName).toBe("nextvo_begin_preorder_local_fee_payment");
@@ -167,7 +173,12 @@ describe("pre-order local fee routes and webhook", () => {
 
   it("returns the stored link for a live attempt without opening a second Paystack transaction", async () => {
     mockRpc.mockResolvedValueOnce({
-      data: { reuse: true, reference: REF, amountNgn: 1500, authorizationUrl: "https://checkout.paystack.com/live" },
+      data: {
+        reuse: true,
+        reference: REF,
+        amountNgn: 1500,
+        authorizationUrl: "https://checkout.paystack.com/live",
+      },
       error: null,
     });
     const res = await feePost(jsonRequest("https://nextvo.shop/api/orders/preorder-fee", { orderId: ORDER }));
@@ -185,7 +196,9 @@ describe("pre-order local fee routes and webhook", () => {
 
   it("reports not-found for an order the caller does not own, with no existence hint", async () => {
     mockRpc.mockResolvedValueOnce({ data: null, error: { code: "P0002", message: "Order not found." } });
-    const res = await feePost(jsonRequest("https://nextvo.shop/api/orders/preorder-fee", { orderId: OTHER_ORDER }));
+    const res = await feePost(
+      jsonRequest("https://nextvo.shop/api/orders/preorder-fee", { orderId: OTHER_ORDER }),
+    );
     expect(res.status).toBe(404);
     expect(mockInit).not.toHaveBeenCalled();
   });
@@ -210,10 +223,16 @@ describe("pre-order local fee routes and webhook", () => {
       orders: { data: { id: ORDER, user_id: OWNER } },
       preorder_local_fee_payments: { data: { order_id: OTHER_ORDER } },
     });
-    const res = await feePut(jsonRequest("https://nextvo.shop/api/orders/preorder-fee", {
-      orderId: ORDER,
-      reference: REF,
-    }, "PUT"));
+    const res = await feePut(
+      jsonRequest(
+        "https://nextvo.shop/api/orders/preorder-fee",
+        {
+          orderId: ORDER,
+          reference: REF,
+        },
+        "PUT",
+      ),
+    );
     expect(res.status).toBe(400);
     expect(mockVerifyPaystack).not.toHaveBeenCalled();
   });
@@ -231,11 +250,17 @@ describe("pre-order local fee routes and webhook", () => {
       paidAt: null,
     });
     mockRpc.mockResolvedValueOnce({ data: { kind: "fee", result: "paid", feeStatus: "paid" }, error: null });
-    const res = await feePut(jsonRequest("https://nextvo.shop/api/orders/preorder-fee", {
-      orderId: ORDER,
-      reference: REF,
-      amountKobo: 1,
-    }, "PUT"));
+    const res = await feePut(
+      jsonRequest(
+        "https://nextvo.shop/api/orders/preorder-fee",
+        {
+          orderId: ORDER,
+          reference: REF,
+          amountKobo: 1,
+        },
+        "PUT",
+      ),
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ outcome: "paid" });
     expect(mockRpc).toHaveBeenCalledWith("nextvo_confirm_preorder_local_fee_payment", {
@@ -266,7 +291,10 @@ describe("pre-order local fee routes and webhook", () => {
         currency: "NGN",
         paidAt: null,
       });
-      mockRpc.mockResolvedValueOnce({ data: { kind: "fee", result: "paid", feeStatus: "paid" }, error: null });
+      mockRpc.mockResolvedValueOnce({
+        data: { kind: "fee", result: "paid", feeStatus: "paid" },
+        error: null,
+      });
 
       const res = await webhook("charge.success", REF);
       expect(res.status).toBe(200);
@@ -331,9 +359,12 @@ describe("pre-order local fee routes and webhook", () => {
       );
       expect(res.status).toBe(200);
       expect(mockVerifyPaystack).not.toHaveBeenCalled();
-      expect(mockRpc).toHaveBeenCalledWith("finalize_paid_paystack_order", expect.objectContaining({
-        p_payment_reference: "pay_order_ref",
-      }));
+      expect(mockRpc).toHaveBeenCalledWith(
+        "finalize_paid_paystack_order",
+        expect.objectContaining({
+          p_payment_reference: "pay_order_ref",
+        }),
+      );
     });
   });
 });
