@@ -28,7 +28,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 import { linePrice } from "@/lib/cart-utils";
 import { readAssistantDeviceToken } from "@/lib/nezuko-client";
-import { calculateShippingQuote, NIGERIA_STATES } from "@/lib/shipping";
+import { calculateShippingQuote, NIGERIA_STATES, splitCheckoutDeliveryQuotes } from "@/lib/shipping";
 import {
   calculateOrderPaymentBreakdown,
   DEFAULT_PROMO_RUNTIME,
@@ -193,16 +193,37 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
       ),
     [items],
   );
+  // Zone-level quote on the full cart: only used to confirm delivery is configured
+  // and to show the estimate window. Charges are per parcel, below.
   const shippingQuote = useMemo(
     () => calculateShippingQuote(status.shippingZones, stateRegion, ngnSubtotal, "NG"),
     [status.shippingZones, stateRegion, ngnSubtotal],
   );
+  const preOrderSubtotal = useMemo(
+    () =>
+      items.reduce(
+        (sum, line) =>
+          line.product.currency_code.toUpperCase() === "NGN" && productIsPreorder(line.product)
+            ? sum + linePrice(line) * line.quantity
+            : sum,
+        0,
+      ),
+    [items],
+  );
+  const inStockSubtotal = ngnSubtotal - preOrderSubtotal;
+  const deliveryQuotes = useMemo(
+    () => splitCheckoutDeliveryQuotes(status.shippingZones, stateRegion, inStockSubtotal, preOrderSubtotal, "NG"),
+    [status.shippingZones, stateRegion, inStockSubtotal, preOrderSubtotal],
+  );
+  // In-stock parcel: the only local delivery fee charged in this checkout total.
+  const checkoutQuote = deliveryQuotes.inStockQuote;
+  const checkoutShippingFeeNgn = checkoutQuote?.feeNgn ?? 0;
 
   const breakdown = useMemo(
     () =>
       calculateOrderPaymentBreakdown({
         subtotalNgn: ngnSubtotal,
-        baseShippingFeeNgn: shippingQuote?.feeNgn ?? 0,
+        baseShippingFeeNgn: checkoutShippingFeeNgn,
         stateRegion,
         city,
         address: `${addressLine1} ${addressLine2}`,
@@ -212,7 +233,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
       }),
     [
       ngnSubtotal,
-      shippingQuote?.feeNgn,
+      checkoutShippingFeeNgn,
       stateRegion,
       city,
       addressLine1,
@@ -415,9 +436,22 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
     }
   }
 
-  const freeThreshold = shippingQuote?.freeShippingThresholdNgn ?? null;
+  const freeThreshold = checkoutQuote?.freeShippingThresholdNgn ?? null;
   const freeProgressPercent =
-    freeThreshold && freeThreshold > 0 ? Math.min(100, Math.round((ngnSubtotal / freeThreshold) * 100)) : 0;
+    freeThreshold && freeThreshold > 0 ? Math.min(100, Math.round((inStockSubtotal / freeThreshold) * 100)) : 0;
+  // Pre-order local fee: shown for information, payable when the order reaches NEXTVO.
+  const deferredPreOrderFeeNgn = deliveryQuotes.preOrderQuote
+    ? calculateOrderPaymentBreakdown({
+        subtotalNgn: preOrderSubtotal,
+        baseShippingFeeNgn: deliveryQuotes.preOrderQuote.feeNgn,
+        stateRegion,
+        city,
+        address: `${addressLine1} ${addressLine2}`,
+        paymentPlan,
+        settings,
+        promo,
+      }).shippingFeeNgn
+    : 0;
   const currentCommitmentHint = breakdown.isIbadan
     ? settings.commitmentFeeIbadanNgn
     : settings.commitmentFeeOutsideNgn;
@@ -703,6 +737,12 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                             </strong>{" "}
                             when our rider brings your item via QR code or cash.
                           </p>
+                          {preOrderLines.length > 0 && (
+                            <p className="preorder-ack-note">
+                              Pre-order local delivery is separate from this total. It is payable when your order
+                              reaches NEXTVO.
+                            </p>
+                          )}
                           {settings.inspectBeforeBalanceEnabled && (
                             <span className="pod-inspect-pill">
                               <Eye size={13} aria-hidden="true" /> Check your package with our rider before
@@ -748,15 +788,15 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
           <aside className="order-summary checkout-summary-card">
             <h2>Order summary</h2>
 
-            {freeThreshold !== null && !breakdown.promoFreeDeliveryApplied && (
+            {checkoutQuote && freeThreshold !== null && !breakdown.promoFreeDeliveryApplied && (
               <div className="free-shipping-banner" role="status">
-                {shippingQuote?.isFreeShipping ? (
+                {checkoutQuote.isFreeShipping ? (
                   <p className="free-shipping-unlocked">
                     <CheckCircle2 size={15} /> Free delivery unlocked for {stateRegion}!
                   </p>
                 ) : (
                   <p>
-                    Add <strong>{formatPrice(shippingQuote?.amountUntilFreeShippingNgn ?? 0, "NGN")}</strong>{" "}
+                    Add <strong>{formatPrice(checkoutQuote.amountUntilFreeShippingNgn, "NGN")}</strong>{" "}
                     more for free {stateRegion} delivery.
                   </p>
                 )}
@@ -790,7 +830,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
 
             <div className="summary-line">
               <span>
-                Delivery fee ({city ? `${city}, ` : ""}
+                {preOrderLines.length > 0 && checkoutQuote ? "In-stock delivery fee" : "Delivery fee"} ({city ? `${city}, ` : ""}
                 {stateRegion})
                 {shippingQuote?.estimatedWindowLabel ? (
                   <small className="shipping-eta">
@@ -804,6 +844,8 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
               <span>
                 {!shippingQuote
                   ? "Unavailable"
+                  : !checkoutQuote
+                    ? "Not charged now"
                   : breakdown.promoFreeDeliveryApplied
                     ? "FREE (First 20 Offer!)"
                     : breakdown.shippingFeeNgn === 0
@@ -811,6 +853,18 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                       : formatPrice(breakdown.shippingFeeNgn, "NGN")}
               </span>
             </div>
+
+            {preOrderLines.length > 0 && (
+              <div className="summary-line is-preorder-delivery-line">
+                <span>
+                  Pre-order local delivery
+                  <small className="shipping-eta">
+                    Payable when your order reaches NEXTVO. Not part of this payment.
+                  </small>
+                </span>
+                <span>{deferredPreOrderFeeNgn > 0 ? formatPrice(deferredPreOrderFeeNgn, "NGN") : "Free"}</span>
+              </div>
+            )}
 
             {breakdown.promoGiftLabel && (
               <div className="summary-line is-gift-line">
