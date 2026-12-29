@@ -753,6 +753,46 @@ describe("server-side pre-order checkout gate on /api/orders/create (Part 2.4)",
     expect("p_pre_order" in args).toBe(false);
   });
 
+  it("refuses Pay on Delivery for a cart with a pre-order item and creates no order", async () => {
+    primeEnv();
+    mockPreOrderRuntime.mockResolvedValue({ supported: true });
+    mockFulfilmentLookup([
+      {
+        id: preOrderProductId,
+        fulfilment_type: "pre_order",
+        preorder_enabled: true,
+        preorder_delivery_min_days: 14,
+        preorder_delivery_max_days: 25,
+        preorder_message: "",
+      },
+    ]);
+    mockLineLookup([
+      {
+        id: preOrderProductId,
+        name: "Camera Pro X2",
+        price_ngn: 150000,
+        currency_code: "NGN",
+        stock_quantity: 0,
+        active: true,
+        categories: { active: true },
+        product_variants: [],
+      },
+    ]);
+    const body = JSON.parse(requestBody) as Record<string, unknown>;
+    body.paymentPlan = "pay_on_delivery";
+
+    const res = await createOrderPost(
+      new Request("https://nextvo.shop/api/orders/create", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code?: string }).code).toBe("pay_on_delivery_unavailable_preorder");
+    expect(mockAdminRpc.mock.calls.some(([name]) => name === "create_checkout_order")).toBe(false);
+    expect(mockInitPaystack).not.toHaveBeenCalled();
+  });
+
   it("confirms pre-order items using the order ID loaded for a verified balance payment", async () => {
     primeEnv();
     const token = "pod_0123456789abcdef01234567";

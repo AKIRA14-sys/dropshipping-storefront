@@ -10,6 +10,7 @@ import { formatDate, formatPrice } from "@/lib/utils";
 import { FulfilmentTimeline } from "@/components/account/FulfilmentTimeline";
 import { TrackingPanel } from "@/components/account/TrackingPanel";
 import { NotificationLog } from "@/components/account/NotificationLog";
+import { PreorderLocalFeeCard } from "@/components/account/PreorderLocalFeeCard";
 import { isPreorderSnapshotType } from "@/lib/preorder-contract";
 import {
   mergeCustomerFulfilment,
@@ -320,6 +321,8 @@ export function OrderDetail({ orderId }: { orderId: string }) {
           </div>
         </div>
       )}
+
+      <PreorderLocalFeeCard orderId={order.id} />
 
       <NotificationLog orderId={order.id} />
 
