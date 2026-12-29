@@ -157,7 +157,9 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
     };
   }, [status.enabled, client, userId]);
 
-  const podEligible = isPodAvailableForLocation(settings, stateRegion);
+  // Pay on Delivery settles the whole order on delivery, which cannot represent a
+  // Pre-Order item's separate later delivery fee. Carts with Pre-Order lines must pay now.
+  const podEligible = isPodAvailableForLocation(settings, stateRegion) && preOrderLines.length === 0;
 
   useEffect(() => {
     if (paymentPlan === "pay_on_delivery" && !podEligible) {
@@ -670,6 +672,10 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                 </p>
                 <p className="preorder-ack-note">{PRE_ORDER_DISCLOSURE}</p>
                 <p className="preorder-ack-note">{PRE_ORDER_PAYMENT_DISCLOSURE}</p>
+                <p className="preorder-ack-note">
+                  When the item reaches NEXTVO in Nigeria, we will ask you to pay its local delivery fee. You will
+                  get a secure payment link on your order page. The fee is not charged today.
+                </p>
               </div>
             )}
 
@@ -722,6 +728,12 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                           {settings.podCoverage === "ibadan_only" ? "Ibadan / Oyo" : "Available"}
                         </span>
                       </div>
+                      {preOrderLines.length > 0 && (
+                        <p className="preorder-ack-note">
+                          Not available with Pre-Order items. Pay the product price now. The Pre-Order local
+                          delivery fee is requested separately when the item reaches NEXTVO.
+                        </p>
+                      )}
                       {podEligible ? (
                         <>
                           <p>

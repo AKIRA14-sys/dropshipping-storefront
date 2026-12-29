@@ -60,6 +60,7 @@ interface CreatedOrderRpcResult {
   promo_gift_label?: string;
   currency_code: string;
   shipping_zone_name: string;
+  preorder_local_delivery_fee_ngn?: number;
 }
 
 function callbackBaseOrigin(request: Request): string {
@@ -324,6 +325,20 @@ export async function POST(request: Request) {
   const paymentPlan = body.paymentPlan === "pay_on_delivery" ? "pay_on_delivery" : "pay_now";
   const requestTestVideo = body.requestTestVideo === true;
 
+  // Pay on Delivery settles the whole order later through the rider balance link.
+  // Pre-order items need their own payment rules, so a cart containing any
+  // pre-order line must pay the product price now.
+  if (preOrderPayload && paymentPlan === "pay_on_delivery") {
+    return NextResponse.json(
+      {
+        error:
+          "Pay on Delivery is not available for carts with Pre-Order items. Pay the product price now; the local delivery fee for Pre-Order items is paid separately when it reaches NEXTVO.",
+        code: "pay_on_delivery_unavailable_preorder",
+      },
+      { status: 400, headers: noStoreHeaders },
+    );
+  }
+
   const deliveryInput = body.delivery ?? {};
   const deliveryPayload = {
     recipientName: typeof deliveryInput.recipientName === "string" ? deliveryInput.recipientName.trim() : "",
@@ -451,6 +466,8 @@ export async function POST(request: Request) {
         totalAmountNgn: Number(created.total_amount_ngn),
         payableNowNgn,
         balanceDueNgn: Number(created.balance_due_ngn ?? 0),
+        // Recorded for a later payment request; never part of this Paystack amount.
+        deferredLocalDeliveryFeeNgn: Number(created.preorder_local_delivery_fee_ngn ?? 0),
         currencyCode: "NGN",
       },
       { status: 201, headers: noStoreHeaders },

@@ -572,4 +572,23 @@ revoke all on function public.create_checkout_order(uuid, text, jsonb, jsonb, uu
 grant execute on function public.create_checkout_order(uuid, text, jsonb, jsonb, uuid, jsonb)
   to service_role;
 
+-- Preserve migration 011's existing five-argument API (including its default
+-- profile id). Pre-order callers use the explicit six-argument form above.
+create or replace function public.create_checkout_order(
+  p_user_id uuid, p_customer_email text, p_delivery jsonb, p_items jsonb, p_profile_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions
+as $$
+begin
+  return public.create_checkout_order(p_user_id, p_customer_email, p_delivery, p_items, p_profile_id, '{}'::jsonb);
+end;
+$$;
+revoke all on function public.create_checkout_order(uuid, text, jsonb, jsonb, uuid)
+  from public, anon, authenticated;
+grant execute on function public.create_checkout_order(uuid, text, jsonb, jsonb, uuid)
+  to service_role;
+
 commit;

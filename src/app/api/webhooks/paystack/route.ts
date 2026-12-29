@@ -3,6 +3,11 @@ import { isPaystackConfigured, verifyPaystackWebhookSignature } from "@/lib/pays
 import { getPreOrderRuntime } from "@/lib/preorder-support";
 import { isPreOrderSchemaIncomplete } from "@/lib/preorder-contract";
 import { recordVerifiedPaystackPayment } from "@/lib/preorder-payment";
+import {
+  confirmPreorderFeeWithPaystack,
+  isPreorderFeeReference,
+  markPreorderFeeAttemptFailed,
+} from "@/lib/preorder-local-fee";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -50,6 +55,37 @@ export async function POST(request: Request) {
 
   if (!reference) {
     return NextResponse.json({ received: true });
+  }
+
+  // Deferred local delivery fee attempts never reach the order finalizer. Their
+  // amount is confirmed against Paystack's verify API inside the SQL check.
+  if (eventType === "charge.success" || eventType === "charge.failed") {
+    let feeLookup: boolean;
+    try {
+      feeLookup = await isPreorderFeeReference(admin, reference);
+    } catch {
+      return NextResponse.json({ error: "Could not check payment reference." }, { status: 500 });
+    }
+    if (feeLookup) {
+      if (eventType === "charge.failed") {
+        await markPreorderFeeAttemptFailed(admin, reference);
+        return NextResponse.json({ received: true });
+      }
+      try {
+        const outcome = await confirmPreorderFeeWithPaystack(admin, reference);
+        if (outcome.kind === "pending") {
+          // Paystack has not confirmed success yet. Ask for a retry.
+          return NextResponse.json({ error: "Payment not yet confirmed." }, { status: 500 });
+        }
+      } catch (feeError) {
+        console.error(
+          "Local delivery fee confirmation failed",
+          feeError instanceof Error ? feeError.message : "unknown error",
+        );
+        return NextResponse.json({ error: "Could not record local delivery fee payment." }, { status: 500 });
+      }
+      return NextResponse.json({ received: true });
+    }
   }
 
   if (eventType === "charge.success") {
