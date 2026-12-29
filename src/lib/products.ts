@@ -5,7 +5,13 @@ import type { StorePromotion } from "@/components/home/Promotions";
 import { isProductOnSale } from "@/lib/catalog-helpers";
 import { mapProduct } from "@/lib/product-mapper";
 import { matchesProductSearch } from "@/lib/product-search";
-import { PRE_ORDER_PRODUCT_COLUMNS } from "@/lib/preorder-contract";
+import {
+  hasRequiredPreorderContract,
+  isInvalidPreorderRow,
+  PRE_ORDER_PROBE_COLUMN,
+  PRE_ORDER_PRODUCT_COLUMNS,
+  preOrderContractColumnsForRuntime,
+} from "@/lib/preorder-contract";
 import { getPreOrderRuntime } from "@/lib/preorder-support";
 import type { Product } from "@/types/product";
 
@@ -48,17 +54,47 @@ const VARIANTS_EMBED = ", product_variants(id,label,sku,options,price_ngn,stock_
  * ever rejects them the ladder strips them and retries, so today's database
  * keeps working unchanged.
  */
-let preOrderSelectEnabled = false;
-let preOrderGlobalEnabled = false;
-
-async function syncPreOrderState(): Promise<void> {
-  const runtime = await getPreOrderRuntime();
-  preOrderSelectEnabled = runtime.supported;
-  preOrderGlobalEnabled = runtime.globalEnabled;
+interface PreorderSelectState {
+  selectEnabled: boolean;
+  typeOnly: boolean;
+  schemaUnknown: boolean;
 }
 
-function baseColumns(): string {
-  return preOrderSelectEnabled ? BASE_COLUMNS + ", " + PRE_ORDER_PRODUCT_COLUMNS : BASE_COLUMNS;
+/** Refresh schema state for each select; no request shares these values. */
+async function syncPreOrderState(): Promise<PreorderSelectState> {
+  const runtime = await getPreOrderRuntime();
+  // An unknown probe tries the full select once; it must not fall back to a
+  // select that hides fulfilment truth. A known legacy schema uses no fields.
+  return {
+    selectEnabled: runtime.supported || runtime.schemaUnknown === true || runtime.typeOnly === true,
+    typeOnly: runtime.typeOnly === true,
+    schemaUnknown: runtime.schemaUnknown === true,
+  };
+}
+
+function baseColumns(state: PreorderSelectState): string {
+  if (state.typeOnly) return BASE_COLUMNS + ", fulfilment_type";
+  if (state.selectEnabled) return BASE_COLUMNS + ", " + PRE_ORDER_PRODUCT_COLUMNS;
+  return BASE_COLUMNS;
+}
+
+function requiredPreOrderColumns(state: PreorderSelectState): string[] {
+  if (state.typeOnly) return [PRE_ORDER_PROBE_COLUMN];
+  if (state.selectEnabled || state.schemaUnknown) {
+    return PRE_ORDER_PRODUCT_COLUMNS.split(",").map((column) => column.trim());
+  }
+  return [];
+}
+
+function responseHasRequiredColumns(data: unknown, columns: string[]): boolean {
+  if (data === null) return true; // A detail query can legitimately return not-found.
+  const rows = Array.isArray(data) ? data : [data];
+  return rows.every(
+    (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      columns.every((column) => Object.prototype.hasOwnProperty.call(row, column)),
+  );
 }
 
 interface CatalogSelectRung {
@@ -70,8 +106,8 @@ interface CatalogSelectRung {
 /** full → legacy(012 missing) → no-variants → base */
 const SELECT_RUNG_COUNT = 4;
 
-function buildSelectRungs(): CatalogSelectRung[] {
-  const base = baseColumns();
+function buildSelectRungs(state: PreorderSelectState): CatalogSelectRung[] {
+  const base = baseColumns(state);
   return [
     { select: base + IMAGES_EMBED + VARIANTS_EMBED + VARIANT_OPTIONS_EMBED, variantsUnverified: false },
     { select: base + IMAGES_EMBED + VARIANTS_EMBED, variantsUnverified: false },
@@ -117,8 +153,8 @@ function rungAfterError(rungIndex: number, error: { message?: string; code?: str
 export async function selectWithVariantOptions<T>(
   run: (select: string) => PromiseLike<{ data: T | null; error: { message?: string; code?: string } | null }>,
 ): Promise<CatalogSelectOutcome<T>> {
-  await syncPreOrderState();
-  let rungs = buildSelectRungs();
+  const selectState = await syncPreOrderState();
+  let rungs = buildSelectRungs(selectState);
   let rungIndex = Math.min(preferredRung, rungs.length - 1);
   let lastError: { message?: string; code?: string } | null = null;
   let preOrderStripped = false;
@@ -130,9 +166,24 @@ export async function selectWithVariantOptions<T>(
       : rung.select;
     const result = await run(select);
     if (!result.error) {
+      const requiredColumns = requiredPreOrderColumns(selectState);
+      if (requiredColumns.length && !responseHasRequiredColumns(result.data, requiredColumns)) {
+        return {
+          data: null,
+          error: {
+            message: "Product response omitted required fulfilment columns",
+            code: "invalid_product_response",
+          },
+          variantsUnverified: rung.variantsUnverified,
+        };
+      }
       preferredRung = rungIndex;
       subcategoryEmbedAvailable = !subcategoryStripped;
-      return { data: result.data, error: null, variantsUnverified: rung.variantsUnverified };
+      return {
+        data: result.data,
+        error: null,
+        variantsUnverified: rung.variantsUnverified,
+      };
     }
     lastError = result.error;
     // Subcategory is optional for storefront visibility. If its relationship
@@ -149,38 +200,71 @@ export async function selectWithVariantOptions<T>(
       subcategoryEmbedAvailable = false;
       continue;
     }
-    // Self-heal: a rejection of the pre-order columns (schema drift) strips them
-    // for this process and retries the same rung without them.
+    const preOrderError = result.error.message ?? "";
+    const missingPreorderColumns =
+      /preorder_/i.test(preOrderError) &&
+      (result.error.code === "42703" ||
+        result.error.code === "PGRST204" ||
+        /does not exist|undefined|could not find.*schema cache/i.test(preOrderError));
+    // If the old type column exists but the new Admin columns do not, retain
+    // that type in the select so invalid/old pre-orders are hidden, not sold as
+    // ordinary in-stock products. Unknown probe states never take this fallback.
     if (
       !preOrderStripped &&
-      preOrderSelectEnabled &&
-      /fulfilment_type|pre_order_/i.test(result.error.message ?? "")
+      selectState.selectEnabled &&
+      !selectState.typeOnly &&
+      missingPreorderColumns &&
+      !selectState.schemaUnknown
     ) {
-      preOrderSelectEnabled = false;
-      preOrderGlobalEnabled = false;
+      selectState.selectEnabled = false;
+      selectState.typeOnly = true;
+      selectState.schemaUnknown = false;
       preOrderStripped = true;
-      rungs = buildSelectRungs();
+      rungs = buildSelectRungs(selectState);
       continue;
+    }
+    // A missing type column or any unknown pre-order schema error is a real
+    // catalogue failure. Never silently discard the only fulfilment evidence.
+    if (
+      selectState.selectEnabled &&
+      /fulfilment_type|pre_?order_/i.test(preOrderError) &&
+      (selectState.schemaUnknown || /fulfilment_type/i.test(preOrderError))
+    ) {
+      return {
+        data: null,
+        error: result.error,
+        variantsUnverified: rung.variantsUnverified,
+      };
     }
     const next = rungAfterError(rungIndex, result.error);
     if (next === null) {
-      return { data: null, error: result.error, variantsUnverified: rung.variantsUnverified };
+      return {
+        data: null,
+        error: result.error,
+        variantsUnverified: rung.variantsUnverified,
+      };
     }
     rungIndex = next;
   }
-  return { data: null, error: lastError, variantsUnverified: true };
+  return {
+    data: null,
+    error: lastError,
+    variantsUnverified: true,
+  };
 }
 
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_MAX_ITEMS = 5000;
 
-export function mapRows(rows: unknown[], opts?: { variantsUnverified?: boolean }): Product[] {
+export function mapRows(
+  rows: unknown[],
+  opts?: { variantsUnverified?: boolean },
+): Product[] {
   const products: Product[] = [];
   let dropped = 0;
   for (const row of rows) {
     const product = mapProduct(row as Record<string, unknown>, {
       ...opts,
-      preOrderGlobalEnabled,
     });
     if (product) products.push(product);
     else dropped += 1;
@@ -209,12 +293,14 @@ async function queryProductsByIds(ids: string[]): Promise<{ products: Product[];
       }>,
   );
   const { data, error } = outcome;
-  if (error || !data) {
+  if (error || !Array.isArray(data)) {
     if (error) console.error("Live catalog ID query failed", error.code || "unknown");
     return { products: [], failed: true };
   }
   return {
-    products: mapRows(data, { variantsUnverified: outcome.variantsUnverified }),
+    products: mapRows(data, {
+      variantsUnverified: outcome.variantsUnverified,
+    }),
     failed: false,
   };
 }
@@ -242,13 +328,17 @@ async function queryAllActiveProducts(
     });
     const { data, error } = outcome;
 
-    if (error || !data) {
+    if (error || !Array.isArray(data)) {
       if (error) console.error("Live catalog query failed", error.code || "unknown");
       return { products: [], failed: true };
     }
 
     fetchedRows += data.length;
-    collected.push(...mapRows(data, { variantsUnverified: outcome.variantsUnverified }));
+    collected.push(
+      ...mapRows(data, {
+        variantsUnverified: outcome.variantsUnverified,
+      }),
+    );
     if (data.length < CATALOG_PAGE_SIZE) break;
   }
 
@@ -278,7 +368,7 @@ export const getCatalogState = cache(async (): Promise<CatalogState> => {
     .eq("active", true)
     .eq("categories.active", true)
     .limit(1);
-  if (error || !data) {
+  if (error || !Array.isArray(data)) {
     if (error) console.error("Catalog status check failed", error.code || "unknown");
     return "unavailable";
   }
@@ -331,7 +421,6 @@ export const getProductDetailBySlug = cache(async (slug: string): Promise<Produc
   if (!outcome.data) return { state: "not-found" };
   const product = mapProduct(outcome.data as Record<string, unknown>, {
     variantsUnverified: outcome.variantsUnverified,
-    preOrderGlobalEnabled,
   });
   if (!product) return { state: "not-found" };
   return { state: "ready", product };
@@ -347,7 +436,7 @@ export const getRelatedProducts = cache(
     const supabase = getSupabaseServerClient();
     if (!categoryId) return { products: [], error: false };
     if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-    const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+    const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
       (select) =>
         supabase
           .from("products")
@@ -363,18 +452,21 @@ export const getRelatedProducts = cache(
           error: { message?: string; code?: string } | null;
         }>,
     );
-    if (error || !data) {
-      if (error) console.error("Related products query failed", error.code || "unknown");
+    if (outcome.error || !Array.isArray(outcome.data)) {
+      if (outcome.error) console.error("Related products query failed", outcome.error.code || "unknown");
       return { products: [], error: true };
     }
-    return { products: mapRows(data).slice(0, limit), error: false };
+    return {
+      products: mapRows(outcome.data).slice(0, limit),
+      error: false,
+    };
   },
 );
 
 export const getFeaturedProducts = cache(async (limit = 8): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+  const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
     (select) =>
       supabase
         .from("products")
@@ -388,17 +480,20 @@ export const getFeaturedProducts = cache(async (limit = 8): Promise<ProductsStre
         error: { message?: string; code?: string } | null;
       }>,
   );
-  if (error || !data) {
-    if (error) console.error("Featured products query failed", error.code || "unknown");
+  if (outcome.error || !Array.isArray(outcome.data)) {
+    if (outcome.error) console.error("Featured products query failed", outcome.error.code || "unknown");
     return { products: [], error: true };
   }
-  return { products: mapRows(data).slice(0, limit), error: false };
+  return {
+    products: mapRows(outcome.data).slice(0, limit),
+    error: false,
+  };
 });
 
 export const getNewArrivals = cache(async (limit = 24): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+  const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
     (select) =>
       supabase
         .from("products")
@@ -412,17 +507,20 @@ export const getNewArrivals = cache(async (limit = 24): Promise<ProductsStreamRe
         error: { message?: string; code?: string } | null;
       }>,
   );
-  if (error || !data) {
-    if (error) console.error("New arrivals query failed", error.code || "unknown");
+  if (outcome.error || !Array.isArray(outcome.data)) {
+    if (outcome.error) console.error("New arrivals query failed", outcome.error.code || "unknown");
     return { products: [], error: true };
   }
-  return { products: mapRows(data).slice(0, limit), error: false };
+  return {
+    products: mapRows(outcome.data).slice(0, limit),
+    error: false,
+  };
 });
 
 export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStreamResult> => {
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
-  const { data, error } = await selectWithVariantOptions<Record<string, unknown>[]>(
+  const outcome = await selectWithVariantOptions<Record<string, unknown>[]>(
     (select) =>
       supabase
         .from("products")
@@ -436,11 +534,16 @@ export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStrea
         error: { message?: string; code?: string } | null;
       }>,
   );
-  if (error || !data) {
-    if (error) console.error("Offer products query failed", error.code || "unknown");
+  if (outcome.error || !Array.isArray(outcome.data)) {
+    if (outcome.error) console.error("Offer products query failed", outcome.error.code || "unknown");
     return { products: [], error: true };
   }
-  return { products: mapRows(data).filter(isProductOnSale), error: false };
+  return {
+    products: mapRows(outcome.data).filter(
+      isProductOnSale,
+    ),
+    error: false,
+  };
 });
 
 async function searchPublishedCatalogFallback(
@@ -501,12 +604,14 @@ export const searchCatalogProductsWithState = cache(
           error: { message?: string; code?: string } | null;
         }>,
     );
-    if (outcome.error || !outcome.data) {
+    if (outcome.error || !Array.isArray(outcome.data)) {
       if (outcome.error) console.error("Product search query failed", outcome.error.code || "unknown");
       return searchPublishedCatalogFallback(trimmed, safeLimit);
     }
 
-    const products = mapRows(outcome.data, { variantsUnverified: outcome.variantsUnverified });
+    const products = mapRows(outcome.data, {
+      variantsUnverified: outcome.variantsUnverified,
+    });
     // Migration 006 predates category relationships in its generated vector.
     // Always verify against published rows so both empty and partial FTS pages
     // can recover category/subcategory/slug matches during rollout.
@@ -530,7 +635,7 @@ export async function getPromotions(): Promise<PromotionsStreamResult> {
     .select("id,title,description,image_url,cta_label,cta_url,starts_at,ends_at")
     .eq("active", true)
     .order("display_order");
-  if (error || !data) {
+  if (error || !Array.isArray(data)) {
     if (error) console.error("Promotions query failed", error.code || "unknown");
     return { promotions: [], error: true };
   }
@@ -546,7 +651,7 @@ export const getBestSellers = cache(async (limit = 8): Promise<ProductsStreamRes
   const supabase = getSupabaseServerClient();
   if (!supabase) return { products: [], error: !isSupabaseConfigured() };
   const { data, error } = await supabase.rpc("get_public_bestseller_counts", { p_limit: limit });
-  if (error || !data) {
+  if (error || !Array.isArray(data)) {
     if (error) console.error("Best sellers query failed", error.code || "unknown");
     return { products: [], error: true };
   }
@@ -573,27 +678,50 @@ export interface SitemapProductEntry {
   lastModified: string;
 }
 
+interface SitemapProductRow extends Record<string, unknown> {
+  slug?: string;
+  created_at?: string;
+  updated_at?: string;
+  categories?:
+    | { slug?: string; active?: boolean }
+    | { slug?: string; active?: boolean }[]
+    | null;
+}
+
 export async function getSitemapProducts(): Promise<SitemapProductEntry[]> {
   const supabase = getSupabaseServerClient();
   if (!supabase) return [];
+  const runtime = await getPreOrderRuntime();
+  // A sitemap is public indexation input, so unknown fulfilment evidence must
+  // not result in pre-order URLs being emitted as ordinary products.
+  if (runtime.schemaUnknown === true) return [];
   const entries: SitemapProductEntry[] = [];
+  const contractColumns = preOrderContractColumnsForRuntime(runtime);
+  const select = `slug, created_at, updated_at, categories!inner(slug, active)${
+    contractColumns ? `, ${contractColumns}` : ""
+  }`;
 
   for (let offset = 0; offset < CATALOG_MAX_ITEMS; offset += CATALOG_PAGE_SIZE) {
     const { data, error } = await supabase
       .from("products")
-      .select("slug, created_at, updated_at, categories!inner(slug, active)")
+      .select(select)
       .eq("active", true)
       .eq("categories.active", true)
       .order("created_at", { ascending: false })
       .order("id", { ascending: true })
       .range(offset, offset + CATALOG_PAGE_SIZE - 1);
-    if (error || !data) break;
+    if (error || !Array.isArray(data)) break;
 
-    for (const row of data) {
+    for (const row of data as unknown as SitemapProductRow[]) {
       const cat = Array.isArray(row.categories) ? row.categories[0] : row.categories;
       if (!cat || cat.active !== true || typeof cat.slug !== "string" || !kebabCaseCategorySlug(cat.slug))
         continue;
       if (typeof row.slug !== "string" || !row.slug) continue;
+      if (contractColumns) {
+        const rawRow = row as Record<string, unknown>;
+        if (!hasRequiredPreorderContract(rawRow, runtime)) continue;
+        if (isInvalidPreorderRow(rawRow, runtime)) continue;
+      }
       entries.push({
         slug: row.slug,
         lastModified:

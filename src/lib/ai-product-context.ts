@@ -10,6 +10,8 @@
 import type { Product } from "@/types/product";
 import type { AiProductCard } from "@/types/ai-assistant";
 import { formatPrice } from "@/lib/utils";
+import { productCanPreorder, productHasStock, productIsPreorder } from "@/lib/catalog-helpers";
+import { PRE_ORDER_DISCLOSURE } from "@/lib/preorder-contract";
 
 export interface ProductContext {
   product: Product;
@@ -20,21 +22,20 @@ export interface ProductContext {
 }
 
 export function fulfilmentLineFor(product: Product): string {
-  if (product.preOrderBlocked) {
-    return "This item cannot be ordered right now (pre-order details unavailable).";
-  }
-  if (product.fulfilment?.type === "PRE_ORDER") {
-    const config = product.fulfilment.preOrder;
+  if (productIsPreorder(product)) {
+    if (!productCanPreorder(product)) {
+      return "This item cannot be ordered right now (pre-order details unavailable).";
+    }
+    const info = product.fulfilment!;
     const window =
-      config && config.estimateMinDays !== null && config.estimateMaxDays !== null
-        ? `estimated delivery takes ${config.estimateMinDays}–${config.estimateMaxDays} days (estimate, not a guaranteed date)`
+      info.minDeliveryDays !== null && info.maxDeliveryDays !== null
+        ? `estimated delivery takes ${info.minDeliveryDays}–${info.maxDeliveryDays} days (estimate, not a guaranteed date)`
         : "an estimated delivery window will be confirmed before dispatch";
-    return `Pre-Order: ships from our overseas supplier after payment — ${window}.`;
+    return `Pre-Order: ships from overseas after payment — ${window}. ${PRE_ORDER_DISCLOSURE}`;
   }
-  const inStock = product.variants.length
-    ? product.variants.some((variant) => variant.stock_quantity > 0)
-    : product.stock_quantity > 0;
-  return inStock ? "In stock and ready to dispatch from Nigeria." : "Currently out of stock in Nigeria.";
+  return productHasStock(product)
+    ? "In stock and ready to dispatch from Nigeria."
+    : "Currently out of stock in Nigeria.";
 }
 
 export function buildProductContext(product: Product): ProductContext {
@@ -61,7 +62,13 @@ export function buildProductContext(product: Product): ProductContext {
       .join(", ");
     const price =
       typeof variant.price_ngn === "number" ? formatPrice(variant.price_ngn) : formatPrice(product.price_ngn);
-    const stockLine = variant.stock_quantity > 0 ? `${variant.stock_quantity} in stock` : "out of stock";
+    const stockLine = productIsPreorder(product)
+      ? productCanPreorder(product)
+        ? "available for pre-order"
+        : "pre-order unavailable"
+      : variant.stock_quantity > 0
+        ? `${variant.stock_quantity} in stock`
+        : "out of stock";
     facts.push(
       `Variant ${variant.label ?? options}: ${options ? `${options} — ` : ""}${price}, ${stockLine}.`,
     );
@@ -84,12 +91,7 @@ export function buildProductContext(product: Product): ProductContext {
       priceNgn: product.price_ngn,
       compareAtNgn: product.compare_at_price_ngn,
       imageUrl: product.image_url,
-      inStock:
-        product.fulfilment?.type === "PRE_ORDER"
-          ? !product.preOrderBlocked
-          : product.variants.length
-            ? product.variants.some((variant) => variant.stock_quantity > 0)
-            : product.stock_quantity > 0,
+      inStock: productHasStock(product),
       categoryName: product.category_name,
       variantId: product.variants[0]?.id ?? null,
     },

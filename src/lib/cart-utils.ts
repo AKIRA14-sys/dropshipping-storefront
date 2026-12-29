@@ -1,6 +1,7 @@
 import type { CartLine } from "@/types/cart";
 import type { Product } from "@/types/product";
 import { prettyOptionLabel, variantSummary } from "@/lib/variant-selection";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
 
 export interface StoredCartRow {
   productId: string;
@@ -18,9 +19,9 @@ export function linePrice(line: CartLine): number {
 }
 
 export function lineAvailableStock(line: CartLine): number {
-  // Valid pre-order lines are not limited by physical stock (ordered from the
-  // supplier after payment); the standard 20-unit cart cap still applies.
-  if (line.product.fulfilment?.type === "PRE_ORDER" && !line.product.preOrderBlocked) return 20;
+  // Valid pre-order lines are not limited by physical stock; the standard
+  // 20-unit cart cap still applies. Invalid pre-orders have no available stock.
+  if (productIsPreorder(line.product)) return productCanPreorder(line.product) ? 20 : 0;
   const variant = line.variantId
     ? line.product.variants.find((item) => item.id === line.variantId)
     : undefined;
@@ -97,13 +98,17 @@ export function materializeCartLines(rows: StoredCartRow[], products: Product[])
       removedCount += 1;
       continue;
     }
-    // Unpublished/disabled/blocked lines can never be purchased — including
-    // pre-order lines whose configuration is currently unavailable.
-    if (product.preOrderBlocked) {
+    // Unpublished/disabled/blocked lines can never be purchased. Pre-order
+    // configuration is re-derived from the fresh product, never persisted in
+    // localStorage, so a refresh cannot preserve a stale enable flag.
+    const preOrderLine = productIsPreorder(product);
+    if (
+      product.variantsUnverified ||
+      (preOrderLine && !productCanPreorder(product))
+    ) {
       removedCount += 1;
       continue;
     }
-    const preOrderLine = product.fulfilment?.type === "PRE_ORDER";
     const stock = variant?.stock_quantity ?? product.stock_quantity;
     if (!preOrderLine && stock <= 0) {
       removedCount += 1;

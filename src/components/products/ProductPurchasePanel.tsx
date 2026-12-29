@@ -21,8 +21,12 @@ import { AddToCartButton } from "@/components/products/AddToCartButton";
 import {
   estimateDeliveryRange,
   formatDeliveryRange,
+  PRE_ORDER_DISCLOSURE,
   PRE_ORDER_FALLBACK_MESSAGE,
+  PRE_ORDER_PAYMENT_DISCLOSURE,
+  PRE_ORDER_PRODUCT_PAGE_COPY,
 } from "@/lib/preorder-contract";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
 import { DeliveryEstimator } from "@/components/products/DeliveryEstimator";
 import { ShareProductButton } from "@/components/products/ShareProductButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
@@ -70,22 +74,24 @@ export function ProductPurchasePanel({
     ? selection.variant
     : (product.variants.find((variant) => variant.id === simpleVariant) ?? null);
 
-  const preOrderReady = product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked;
-  const preOrderConfig = preOrderReady ? (product.fulfilment?.preOrder ?? null) : null;
+  const preOrder = productIsPreorder(product);
+  const preOrderReady = preOrder && productCanPreorder(product);
+  const preOrderConfig = preOrder ? (product.fulfilment ?? null) : null;
   const preOrderEstimateDays =
-    preOrderConfig !== null &&
-    preOrderConfig.estimateMinDays !== null &&
-    preOrderConfig.estimateMaxDays !== null
-      ? { min: preOrderConfig.estimateMinDays, max: preOrderConfig.estimateMaxDays }
+    preOrder &&
+    preOrderConfig?.minDeliveryDays !== null &&
+    preOrderConfig?.minDeliveryDays !== undefined &&
+    preOrderConfig?.maxDeliveryDays !== null &&
+    preOrderConfig?.maxDeliveryDays !== undefined
+      ? { min: preOrderConfig.minDeliveryDays, max: preOrderConfig.maxDeliveryDays }
       : null;
   const deliveryRange =
     preOrderEstimateDays !== null
       ? estimateDeliveryRange(new Date(), preOrderEstimateDays.min, preOrderEstimateDays.max)
       : null;
-  const baseAvailable =
-    product.fulfilment?.type === "PRE_ORDER"
-      ? preOrderReady
-      : product.variants.length
+  const baseAvailable = preOrder
+    ? preOrderReady
+    : product.variants.length
         ? product.variants.some((variant) => variant.stock_quantity > 0)
         : product.stock_quantity > 0;
   const selectedPrice = variantPrice(selectedVariant, product);
@@ -116,6 +122,7 @@ export function ProductPurchasePanel({
     product.currency_code.toUpperCase() === "NGN" &&
     verification === "verified" &&
     canChooseQuantity &&
+    (!preOrder || preOrderReady) &&
     !product.variantsUnverified;
 
   useEffect(() => {
@@ -127,6 +134,10 @@ export function ProductPurchasePanel({
    * choice. We never pick a size or colour for them.
    */
   function handleAddToCart(): boolean {
+    if (preOrder && !preOrderReady) {
+      setAddBlocked("Pre-Order is currently unavailable for this item. Please check back soon.");
+      return false;
+    }
     // Unverifiable variant data (Phase 8): never let a database permission
     // failure make a required-option product purchasable without a valid choice.
     if (product.variantsUnverified) {
@@ -140,7 +151,7 @@ export function ProductPurchasePanel({
         setAddBlocked("Choose an option to continue.");
         return false;
       }
-      if ((stock ?? 0) <= 0) {
+      if (!preOrderReady && (stock ?? 0) <= 0) {
         setAddBlocked("This product is out of stock right now.");
         return false;
       }
@@ -193,6 +204,7 @@ export function ProductPurchasePanel({
   }
 
   function availabilityText() {
+    if (preOrder && !preOrderReady) return "Pre-Order is currently unavailable — paused or not accepting new orders";
     if (preOrderReady) return "Available for Pre-Order";
     if (product.variantsUnverified) return "Option availability could not be verified";
     if (!baseAvailable) return "Out of stock right now";
@@ -239,37 +251,54 @@ export function ProductPurchasePanel({
         </div>
       )}
 
-      {product.fulfilment?.type === "PRE_ORDER" &&
-        (preOrderConfig ? (
-          <div className="preorder-banner" role="status">
-            <div className="preorder-banner-head">
-              <span className="preorder-banner-title">PRE-ORDER</span>
-              <span className="preorder-banner-flag">Ships from Overseas</span>
-            </div>
-            {preOrderEstimateDays && (
-              <p className="preorder-banner-estimate">
-                Delivery Estimate: {preOrderEstimateDays.min}–{preOrderEstimateDays.max} Days
+      {preOrder && (
+        <div
+          className={`preorder-banner ${preOrderReady ? "" : "preorder-banner-blocked"}`}
+          role="status"
+        >
+          <div className="preorder-banner-head">
+            <span className="preorder-banner-title">PRE-ORDER</span>
+            <span className="preorder-banner-flag">
+              {preOrderReady ? "Ships from Overseas" : "Pre-order paused"}
+            </span>
+          </div>
+          {preOrderConfig ? (
+            <>
+              {preOrderEstimateDays && (
+                <p className="preorder-banner-estimate">
+                  Estimated delivery: {preOrderEstimateDays.min}–{preOrderEstimateDays.max} days.
+                </p>
+              )}
+              <p className="preorder-banner-message">
+                {preOrderConfig.preorderMessage.trim() || PRE_ORDER_FALLBACK_MESSAGE}
               </p>
-            )}
+              <div className="preorder-product-explanation">
+                <p>{PRE_ORDER_PRODUCT_PAGE_COPY.sourcing}</p>
+                <p>{PRE_ORDER_PRODUCT_PAGE_COPY.shipping}</p>
+                <p>{PRE_ORDER_PRODUCT_PAGE_COPY.localDelivery}</p>
+                <p>{PRE_ORDER_PRODUCT_PAGE_COPY.market}</p>
+              </div>
+              {!preOrderReady && (
+                <p className="preorder-banner-message">
+                  Pre-Order is currently unavailable — this pre-order is paused and is not accepting new
+                  orders. Please check back soon or contact us for availability.
+                </p>
+              )}
+              {deliveryRange && <p className="preorder-banner-range">{formatDeliveryRange(deliveryRange)}</p>}
+              <p className="preorder-banner-range">{PRE_ORDER_DISCLOSURE}</p>
+              <p className="preorder-banner-range">{PRE_ORDER_PAYMENT_DISCLOSURE}</p>
+            </>
+          ) : (
             <p className="preorder-banner-message">
-              {preOrderConfig.message.trim() || PRE_ORDER_FALLBACK_MESSAGE}
+              Pre-Order configuration is unavailable. This item cannot be purchased until the configuration is
+              verified.
             </p>
-            {deliveryRange && <p className="preorder-banner-range">{formatDeliveryRange(deliveryRange)}</p>}
-            <p className="preorder-banner-range">
-              <Link href="/pre-order">How Pre-Orders work</Link>
-            </p>
-          </div>
-        ) : (
-          <div className="preorder-banner preorder-banner-blocked" role="status">
-            <div className="preorder-banner-head">
-              <span className="preorder-banner-title">PRE-ORDER</span>
-            </div>
-            <p className="preorder-banner-message">
-              Pre-Order is currently unavailable for this item. Please check back soon or contact us and
-              we&apos;ll help with availability.
-            </p>
-          </div>
-        ))}
+          )}
+          <p className="preorder-banner-range">
+            <Link href="/pre-order">How Pre-Orders work</Link>
+          </p>
+        </div>
+      )}
 
       {!product.variantsUnverified && (
         <VariantSelector
@@ -364,7 +393,11 @@ export function ProductPurchasePanel({
         ) : null}
 
         <div className="pdp-secondary-cta-row">
-          {!baseAvailable ? (
+          {preOrder && !preOrderReady ? (
+            <button type="button" className="button button-outline add-button" disabled>
+              <ShoppingBag size={16} /> Pre-Order paused or unavailable
+            </button>
+          ) : !baseAvailable ? (
             <button type="button" className="button button-outline add-button" disabled>
               <ShoppingBag size={16} /> Out of stock
             </button>
@@ -413,7 +446,7 @@ export function ProductPurchasePanel({
 
       {/* Ibadan vs Outside Ibadan Clear Delivery Speed Box — local delivery
           promises never apply to overseas pre-order items. */}
-      {preOrderConfig === null && (
+      {!preOrder && (
         <>
           <div className="pdp-ibadan-speed-card">
             <div className="pdp-speed-row">

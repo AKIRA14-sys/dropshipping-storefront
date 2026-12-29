@@ -1,4 +1,5 @@
 import type { Product, ProductVariant } from "@/types/product";
+import { productCanPreorder } from "@/lib/catalog-helpers";
 
 /**
  * Variant selection engine.
@@ -120,6 +121,13 @@ function variantOptions(variant: ProductVariant): VariantOptions {
     normalised[key] = value;
   }
   return normalised;
+}
+
+function canBypassPhysicalStock(product: Product): boolean {
+  // The mapper has already verified the Admin contract; this checks the fresh
+  // per-product switch and estimate range without any global setting.
+  // Checkout independently re-reads that switch and the fresh product row.
+  return productCanPreorder(product);
 }
 
 /** Stock a variant genuinely offers, never negative. */
@@ -249,7 +257,7 @@ export function optionValueState(
   const offered = product.variants.some((variant) => {
     const candidate = variantOptions(variant);
     if (!sameOptionValue(candidate[key], value)) return false;
-    if (variant.stock_quantity <= 0) return false;
+    if (variant.stock_quantity <= 0 && !canBypassPhysicalStock(product)) return false;
     return others.every(([otherKey, otherValue]) =>
       sameOptionValue(candidate[normalizeOptionKey(otherKey)], otherValue),
     );
@@ -269,7 +277,7 @@ export function evaluateSelection(product: Product, options: VariantOptions): Va
   // Product with no option groups at all.
   if (!groups.length) {
     if (!product.variants.length) {
-      const canAdd = product.stock_quantity > 0;
+      const canAdd = canBypassPhysicalStock(product) || product.stock_quantity > 0;
       return {
         variant: null,
         missing: [],
@@ -313,7 +321,7 @@ export function evaluateSelection(product: Product, options: VariantOptions): Va
     };
   }
 
-  if (variant.stock_quantity <= 0) {
+  if (variant.stock_quantity <= 0 && !canBypassPhysicalStock(product)) {
     return {
       variant,
       missing: [],

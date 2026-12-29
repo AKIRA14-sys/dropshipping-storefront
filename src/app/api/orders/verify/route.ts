@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { isPaystackConfigured, verifyPaystackTransaction } from "@/lib/paystack";
-import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
+import { getPreOrderRuntime } from "@/lib/preorder-support";
+import { isPreOrderSchemaIncomplete } from "@/lib/preorder-contract";
+import { recordVerifiedPaystackPayment } from "@/lib/preorder-payment";
 import { getSupabaseAdminClient, verifyAuthenticatedUser } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -97,8 +99,74 @@ export async function POST(request: Request) {
   }
 
   const typedRow = orderRow as Record<string, unknown>;
+  const balanceDueNgn = Number(typedRow.balance_due_ngn ?? 0);
+  if (
+    typedRow.payment_status === "paid" &&
+    (!Number.isFinite(balanceDueNgn) || balanceDueNgn !== 0)
+  ) {
+    return NextResponse.json(
+      { error: "This order still has a balance. Complete balance verification before continuing." },
+      { status: 409, headers: noStoreHeaders },
+    );
+  }
   if (typedRow.payment_status === "paid" || typedRow.payment_status === "commitment_paid") {
-    return NextResponse.json(formatVerifiedOrderResponse(typedRow), { headers: noStoreHeaders });
+    // A previous attempt may have finalized the order (including a partial POD
+    // commitment) but failed before writing Admin's ledger. Re-verify with
+    // Paystack and retry that idempotent write; browser-visible status is not
+    // payment evidence. The SQL function records partial evidence without
+    // confirming snapshots until the final balance is settled.
+    try {
+      const preorderRuntime = await getPreOrderRuntime({ fresh: true });
+      if (isPreOrderSchemaIncomplete(preorderRuntime)) {
+        throw new Error("Pre-order schema could not be verified");
+      }
+      if (!preorderRuntime.supported) {
+        return NextResponse.json(formatVerifiedOrderResponse(typedRow), { headers: noStoreHeaders });
+      }
+      const verified = await verifyPaystackTransaction(reference);
+      if (verified.status !== "success") {
+        throw new Error("Paid order payment could not be re-verified");
+      }
+      await recordVerifiedPaystackPayment(admin, {
+        orderId: String(typedRow.id),
+        paymentReference: reference,
+        amountKobo: verified.amountKobo,
+        currency: verified.currency,
+      });
+      // If a fully paid POD order is retried through this route, also repair a
+      // missing final-balance ledger row. The balance route and webhook use the
+      // same idempotent RPC, so repeated attempts are safe.
+      if (
+        typedRow.payment_status === "paid" &&
+        typedRow.payment_plan === "pay_on_delivery" &&
+        typeof typedRow.balance_payment_reference === "string" &&
+        typedRow.balance_payment_reference.trim() &&
+        typedRow.balance_payment_reference !== reference
+      ) {
+        const balanceReference = typedRow.balance_payment_reference.trim();
+        if (!REFERENCE_PATTERN.test(balanceReference)) {
+          throw new Error("Invalid stored balance reference");
+        }
+        const balanceVerified = await verifyPaystackTransaction(balanceReference);
+        if (balanceVerified.status !== "success") {
+          throw new Error("Paid balance could not be re-verified");
+        }
+        await recordVerifiedPaystackPayment(admin, {
+          orderId: String(typedRow.id),
+          paymentReference: balanceReference,
+          amountKobo: balanceVerified.amountKobo,
+          currency: balanceVerified.currency,
+        });
+      }
+      return NextResponse.json(formatVerifiedOrderResponse(typedRow, verified.amountKobo / 100), {
+        headers: noStoreHeaders,
+      });
+    } catch {
+      return NextResponse.json(
+        { error: "Could not verify payment status with Paystack yet. Please try again in a moment." },
+        { status: 502, headers: noStoreHeaders },
+      );
+    }
   }
 
   try {
@@ -118,9 +186,21 @@ export async function POST(request: Request) {
         );
       }
 
-      // Verified payment only (Part 2.5): advance pre-order items to
-      // "Pre-Order Confirmed - Waiting for Supplier Order".
-      await markPreOrderItemsConfirmedByReference(admin, reference);
+      // Admin confirms snapshots from its verified-payment ledger. The RPC
+      // no-ops for partial POD commitments and is idempotent on retries. An
+      // unknown schema is retryable rather than a reason to skip confirmation.
+      const preorderRuntime = await getPreOrderRuntime({ fresh: true });
+      if (isPreOrderSchemaIncomplete(preorderRuntime)) {
+        throw new Error("Pre-order schema could not be verified");
+      }
+      if (preorderRuntime.supported) {
+        await recordVerifiedPaystackPayment(admin, {
+          orderId: String(typedRow.id),
+          paymentReference: reference,
+          amountKobo: verified.amountKobo,
+          currency: verified.currency,
+        });
+      }
 
       const finalizedObj = finalized as {
         stock_shortfall?: boolean;

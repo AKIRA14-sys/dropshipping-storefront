@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { buildPreOrderAckText } from "@/lib/preorder-contract";
+import {
+  buildPreOrderAckText,
+  PRE_ORDER_DISCLOSURE,
+  PRE_ORDER_PAYMENT_DISCLOSURE,
+} from "@/lib/preorder-contract";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +38,13 @@ import {
 import { formatPrice } from "@/lib/utils";
 import type { CheckoutRuntimeStatus } from "@/types/shipping";
 import type { PaymentPlan } from "@/types/store-settings";
+import type { Product } from "@/types/product";
+
+function preOrderAckTextForProduct(product: Product): string {
+  const info = product.fulfilment;
+  if (!productCanPreorder(product) || info?.minDeliveryDays == null || info.maxDeliveryDays == null) return "";
+  return buildPreOrderAckText(info.minDeliveryDays, info.maxDeliveryDays);
+}
 
 interface SavedAddress {
   id: string;
@@ -75,13 +87,13 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
   // Pre-order acknowledgement (Part 2.4): one mandatory confirmation per
   // pre-order line. The server re-validates this before any payable order
   // exists; the checkbox is the customer-facing half of the same gate.
-  const preOrderLines = items.filter(
-    (line) => line.product.fulfilment?.type === "PRE_ORDER" && !line.product.preOrderBlocked,
-  );
+  const preOrderLines = items.filter((line) => productIsPreorder(line.product));
   const preOrderAckKey = (line: (typeof items)[number]) => `${line.product.id}:${line.variantId ?? ""}`;
   const [preOrderAcks, setPreOrderAcks] = useState<Record<string, boolean>>({});
   const preOrderAckComplete =
-    preOrderLines.length === 0 || preOrderLines.every((line) => preOrderAcks[preOrderAckKey(line)] === true);
+    preOrderLines.length === 0 ||
+    (preOrderLines.every((line) => productCanPreorder(line.product)) &&
+      preOrderLines.every((line) => preOrderAcks[preOrderAckKey(line)] === true));
 
   useEffect(() => {
     try {
@@ -293,9 +305,38 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
   async function handleCheckoutSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!client || !shippingQuote || nonNgnItems.length > 0) return;
+    if (preOrderLines.some((line) => !productCanPreorder(line.product))) {
+      setError("A Pre-Order item in your bag is no longer available. Please update your bag.");
+      return;
+    }
     if (!preOrderAckComplete) {
       setError("Please confirm each Pre-Order acknowledgement before continuing.");
       return;
+    }
+
+    // Validate the selection before creating an order or starting payment.
+    // Valid pre-orders ignore physical stock, but never variant requirements.
+    for (const line of items) {
+      if (line.product.variantsUnverified) {
+        setError(`We could not verify the options for ${line.product.name}. Please update your bag.`);
+        return;
+      }
+      if (line.product.variants.length > 0 && !line.variantId) {
+        setError(`Please choose the available options for ${line.product.name} before checking out.`);
+        return;
+      }
+      if (productIsPreorder(line.product)) continue;
+      const stock =
+        line.product.variants.find((variant) => variant.id === line.variantId)?.stock_quantity ??
+        (line.product.variants.length ? 0 : line.product.stock_quantity);
+      if (stock < line.quantity) {
+        setError(
+          stock <= 0
+            ? `${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} just sold out. Please update your bag.`
+            : `Only ${stock} of ${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} left. Please reduce the quantity.`,
+        );
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -341,10 +382,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                     productId: line.product.id,
                     variantId: line.variantId,
                     acknowledged: preOrderAcks[preOrderAckKey(line)] === true,
-                    ackText: buildPreOrderAckText(
-                      line.product.fulfilment?.preOrder?.estimateMinDays ?? 0,
-                      line.product.fulfilment?.preOrder?.estimateMaxDays ?? 0,
-                    ),
+                    ackText: preOrderAckTextForProduct(line.product),
                   })),
                 },
               }
@@ -353,29 +391,6 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
           deviceToken: readAssistantDeviceToken(),
         }),
       });
-
-      // Refuse to submit an order whose options are incomplete or sold out.
-      // The API re-checks this; doing it here avoids a pointless round trip and
-      // points the customer at the exact product.
-      for (const line of items) {
-        const stock =
-          line.product.variants.find((variant) => variant.id === line.variantId)?.stock_quantity ??
-          (line.product.variants.length ? 0 : line.product.stock_quantity);
-        if (line.product.variants.length > 0 && !line.variantId) {
-          setError(`Please choose the available options for ${line.product.name} before checking out.`);
-          setSubmitting(false);
-          return;
-        }
-        if (stock < line.quantity) {
-          setError(
-            stock <= 0
-              ? `${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} just sold out. Please update your bag.`
-              : `Only ${stock} of ${line.product.name}${line.variantLabel ? ` (${line.variantLabel})` : ""} left. Please reduce the quantity.`,
-          );
-          setSubmitting(false);
-          return;
-        }
-      }
 
       const payload = (await response.json().catch(() => null)) as {
         authorizationUrl?: string;
@@ -587,11 +602,9 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
               <div className="checkout-preorder-ack-section">
                 <h3>Pre-Order acknowledgement</h3>
                 {preOrderLines.map((line) => {
-                  const config = line.product.fulfilment?.preOrder;
                   const key = preOrderAckKey(line);
-                  const ackText = config
-                    ? buildPreOrderAckText(config.estimateMinDays ?? 0, config.estimateMaxDays ?? 0)
-                    : "";
+                  const ackText = preOrderAckTextForProduct(line.product);
+                  const available = productCanPreorder(line.product);
                   return (
                     <label key={key} className="preorder-ack-card">
                       <input
@@ -600,7 +613,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                         onChange={(event) =>
                           setPreOrderAcks((prev) => ({ ...prev, [key]: event.target.checked }))
                         }
-                        disabled={submitting}
+                        disabled={submitting || !available}
                       />
                       <span>
                         <strong>
@@ -608,7 +621,11 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                           {line.variantLabel ? ` (${line.variantLabel})` : ""}
                         </strong>{" "}
                         — Pre-Order
-                        <span className="preorder-ack-text">{ackText}</span>
+                        <span className="preorder-ack-text">
+                          {available
+                            ? ackText
+                            : "This Pre-Order is no longer available. Please remove it from your bag."}
+                        </span>
                       </span>
                     </label>
                   );
@@ -617,6 +634,8 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                   Each Pre-Order item needs its own confirmation before we can take payment. Estimates are not
                   guaranteed dates. <Link href="/pre-order">How Pre-Orders work</Link>
                 </p>
+                <p className="preorder-ack-note">{PRE_ORDER_DISCLOSURE}</p>
+                <p className="preorder-ack-note">{PRE_ORDER_PAYMENT_DISCLOSURE}</p>
               </div>
             )}
 

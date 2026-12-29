@@ -9,6 +9,7 @@
  * storefront cart applies after the customer confirms.
  */
 import type { Product } from "@/types/product";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
 import { formatPrice } from "@/lib/utils";
 
 export const ALLOWED_CART_TOOLS = [
@@ -194,8 +195,7 @@ function missingOptionKeys(product: Product): string[] {
 }
 
 function isPurchasable(product: Product, variant: { stock_quantity: number } | null): boolean {
-  if (product.preOrderBlocked) return false;
-  if (product.fulfilment?.type === "PRE_ORDER") return true;
+  if (productIsPreorder(product)) return productCanPreorder(product);
   return variant ? variant.stock_quantity > 0 : productHasStockSimple(product);
 }
 
@@ -256,16 +256,33 @@ export function executeCartTool(
         };
       }
       const { variant, missing } = findVariant(product, request.variantOptions);
-      if (product.variants.length && !request.variantOptions && missing.length) {
+      const requestedKeys = new Set(
+        Object.keys(request.variantOptions ?? {}).map((key) => key.trim().toLowerCase()),
+      );
+      const requiredKeys = variant ? Object.keys(variant.options ?? {}) : missing;
+      const missingRequestedKeys = requiredKeys.filter((key) => !requestedKeys.has(key.toLowerCase()));
+      if (product.variants.length && missingRequestedKeys.length) {
         return {
           status: "variant_required",
-          message: `The ${product.name} has options — which ${missing.join(" and ")} would you like?`,
+          message: `The ${product.name} has options — which ${missingRequestedKeys.join(" and ")} would you like?`,
+        };
+      }
+      if (product.variantsUnverified) {
+        return {
+          status: "rejected",
+          message: `I couldn't verify the options for ${product.name}. Please choose them on the product page.`,
         };
       }
       if (!variant) {
         return {
           status: "variant_required",
           message: `I couldn't match that ${missing.join("/")} option for the ${product.name}. Which variant would you like?`,
+        };
+      }
+      if (productIsPreorder(product) && !productCanPreorder(product)) {
+        return {
+          status: "rejected",
+          message: `The ${product.name} pre-order is currently unavailable. Please check back soon.`,
         };
       }
       if (!isPurchasable(product, variant)) {

@@ -97,6 +97,32 @@ describe("mapProduct category metadata fallbacks", () => {
   });
 });
 
+describe("pre-order product mapping", () => {
+  const preOrderRow = validRow({
+    fulfilment_type: "pre_order",
+    preorder_enabled: true,
+    preorder_delivery_min_days: 14,
+    preorder_delivery_max_days: 25,
+    preorder_message: "",
+  });
+
+  it("maps a valid product using only its per-product Admin switch", () => {
+    const enabled = mapProduct(preOrderRow);
+    expect(enabled?.fulfilment?.preorderEnabled).toBe(true);
+    expect(enabled?.fulfilment?.minDeliveryDays).toBe(14);
+  });
+
+  it("keeps a paused pre-order identifiable but not purchasable", () => {
+    const paused = mapProduct({ ...preOrderRow, preorder_enabled: false });
+    expect(paused?.fulfilment?.fulfilmentType).toBe("pre_order");
+    expect(paused?.fulfilment?.preorderEnabled).toBe(false);
+  });
+
+  it("drops malformed pre-order configuration", () => {
+    expect(mapProduct({ ...preOrderRow, preorder_delivery_min_days: null })).toBeNull();
+  });
+});
+
 describe("mapProduct drops are warned, never silent", () => {
   it("warns with the product id and reason for each true drop", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

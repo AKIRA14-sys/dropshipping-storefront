@@ -5,13 +5,14 @@ import Link from "next/link";
 import { ArrowRight, Check, ShoppingBag } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import type { Product, ProductVariant } from "@/types/product";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
 
 export function AddToCartButton({
   product,
   compact = false,
   selectedVariant = null,
   quantity = 1,
-  actionLabel = "Add to bag",
+  actionLabel,
   onAdded,
   beforeAdd,
 }: {
@@ -32,7 +33,9 @@ export function AddToCartButton({
   const [added, setAdded] = useState(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const preOrderReady = product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked;
+  const preOrder = productIsPreorder(product);
+  const preOrderReady = preOrder && productCanPreorder(product);
+  const purchaseLabel = actionLabel ?? (preOrderReady ? "Pre-Order Now" : "Add to bag");
   const available = preOrderReady
     ? 20
     : selectedVariant
@@ -40,17 +43,17 @@ export function AddToCartButton({
       : product.variants.length
         ? Math.max(...product.variants.map((variant) => variant.stock_quantity), 0)
         : product.stock_quantity;
-  // Pre-order with a blocked configuration (Admin disabled it, global switch off
-  // or estimates invalid) is never purchasable and never presented as in-stock.
-  if (product.fulfilment?.type === "PRE_ORDER" && product.preOrderBlocked) {
+  // A paused or otherwise blocked pre-order is never purchasable and is never
+  // presented as ordinary in-stock inventory.
+  if (preOrder && !preOrderReady) {
     return (
       <div className={`add-button-wrap add-button-unverified ${compact ? "button-compact" : ""}`}>
         <button type="button" className="button button-solid add-button" disabled aria-disabled="true">
-          Pre-Order is not available
+          Pre-Order is not available · paused
         </button>
         <p className="add-button-unverified-note" role="status">
-          This item can&apos;t be pre-ordered right now. Please check back soon or message us and we&apos;ll
-          help with availability.
+          This pre-order is not accepting new orders right now. Please check back soon or message us and
+          we&apos;ll help with availability.
         </p>
       </div>
     );
@@ -89,7 +92,7 @@ export function AddToCartButton({
         ? "Checking availability…"
         : verification !== "verified"
           ? "Availability unavailable"
-          : actionLabel;
+          : purchaseLabel;
   async function handleAdd() {
     if (disabled) return;
     if (beforeAdd && !beforeAdd()) return;
@@ -150,7 +153,7 @@ export function AddToCartButton({
           label
         ) : verification === "verified" && !pending ? (
           <>
-            <ShoppingBag size={16} /> {actionLabel}
+            <ShoppingBag size={16} /> {purchaseLabel}
           </>
         ) : (
           label

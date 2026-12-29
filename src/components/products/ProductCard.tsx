@@ -1,7 +1,14 @@
 import Link from "next/link";
 import { ArrowUpRight, ImageOff } from "lucide-react";
-import { productCompareAtPrice, productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
+import {
+  productCanPreorder,
+  productCompareAtPrice,
+  productDisplayPrice,
+  productHasStock,
+  productIsPreorder,
+} from "@/lib/catalog-helpers";
 import type { Product } from "@/types/product";
+import { PRE_ORDER_DISCLOSURE, PRE_ORDER_PAYMENT_DISCLOSURE } from "@/lib/preorder-contract";
 import { formatPrice } from "@/lib/utils";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import { WishlistButton } from "@/components/products/WishlistButton";
@@ -20,6 +27,8 @@ export function ProductCard({
   const onSale = comparePrice !== null;
   const discount = onSale ? Math.round((1 - displayPrice / comparePrice) * 100) : 0;
   const available = productHasStock(product);
+  const preOrder = productIsPreorder(product);
+  const preOrderAvailable = productCanPreorder(product);
   const secondaryImage = product.images[1];
   const primaryImageUrl = product.card_image_url || product.image_url;
 
@@ -55,13 +64,15 @@ export function ProductCard({
             />
           )}
           <div className="product-badge-stack">
-            {product.fulfilment?.type === "PRE_ORDER" && !product.preOrderBlocked && (
-              <span className="preorder-badge">PRE-ORDER</span>
-            )}
+            {preOrder && <span className="preorder-badge">PRE-ORDER{preOrderAvailable ? "" : " · PAUSED"}</span>}
             {onSale && discount > 0 && <span className="sale-badge">-{discount}%</span>}
             {!onSale && product.is_new_arrival && <span className="new-badge">New</span>}
           </div>
-          {!available && <span className="stock-badge">Out of stock</span>}
+          {preOrder && !preOrderAvailable ? (
+            <span className="stock-badge">Pre-order paused</span>
+          ) : (
+            !available && <span className="stock-badge">Out of stock</span>
+          )}
         </div>
       </Link>
       <WishlistButton product={product} compact />
@@ -81,6 +92,17 @@ export function ProductCard({
           </strong>
           {onSale && <del>{formatPrice(comparePrice, product.currency_code)}</del>}
         </div>
+        {preOrder && product.fulfilment?.minDeliveryDays != null && product.fulfilment.maxDeliveryDays != null && (
+          <div className="preorder-card-disclosure">
+            <span>
+              Pre-Order{preOrderAvailable ? "" : " · Paused"} · Ships from overseas · Estimated delivery:{" "}
+              {product.fulfilment.minDeliveryDays}–{product.fulfilment.maxDeliveryDays} days (estimate, not a
+              guaranteed date)
+            </span>
+            <span>{PRE_ORDER_DISCLOSURE}</span>
+            <span>{PRE_ORDER_PAYMENT_DISCLOSURE}</span>
+          </div>
+        )}
         {showPurchaseAction && (
           <div className="product-card-cta">
             {product.variants.length ? (

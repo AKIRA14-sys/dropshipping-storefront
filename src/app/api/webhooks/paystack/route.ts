@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { isPaystackConfigured, verifyPaystackWebhookSignature } from "@/lib/paystack";
-import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
+import { getPreOrderRuntime } from "@/lib/preorder-support";
+import { isPreOrderSchemaIncomplete } from "@/lib/preorder-contract";
+import { recordVerifiedPaystackPayment } from "@/lib/preorder-payment";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -53,6 +55,21 @@ export async function POST(request: Request) {
   if (eventType === "charge.success") {
     const amountKobo = Number(payload.data?.amount ?? 0);
     const currency = typeof payload.data?.currency === "string" ? payload.data.currency : "NGN";
+    if (
+      payload.data?.status !== "success" ||
+      !Number.isSafeInteger(amountKobo) ||
+      amountKobo <= 0 ||
+      !currency.trim()
+    ) {
+      return NextResponse.json({ error: "Invalid payment details." }, { status: 400 });
+    }
+
+    const preorderRuntime = await getPreOrderRuntime({ fresh: true });
+    if (isPreOrderSchemaIncomplete(preorderRuntime)) {
+      // Do not finalize and acknowledge without being able to verify whether a
+      // retry must repair the Admin ledger. Paystack will retry this event.
+      return NextResponse.json({ error: "Pre-order schema is unavailable." }, { status: 503 });
+    }
 
     const { data: finalized, error } = await admin.rpc("finalize_paid_paystack_order", {
       p_payment_reference: reference,
@@ -60,16 +77,32 @@ export async function POST(request: Request) {
       p_currency: currency,
     });
 
-    if (error) {
-      console.error("Paystack webhook finalization failed", error.code || "unknown");
+    if (error || !finalized) {
+      console.error("Paystack webhook finalization failed", error?.code || "unknown");
       return NextResponse.json({ error: "Could not finalize order." }, { status: 500 });
     }
 
-    // Verified payment only (Part 2.5): advance pre-order items to
-    // "Pre-Order Confirmed - Waiting for Supplier Order". Idempotent.
-    await markPreOrderItemsConfirmedByReference(admin, reference);
+    // The signed webhook and existing finalization provide verified evidence.
+    // Admin's ledger trigger performs the actual snapshot transition. A ledger
+    // failure must not be acknowledged: the next webhook retries the idempotent
+    // finalizer and ledger write instead of losing pre-order confirmation.
+    if (preorderRuntime.supported) {
+      try {
+        await recordVerifiedPaystackPayment(admin, {
+          paymentReference: reference,
+          amountKobo,
+          currency,
+        });
+      } catch (ledgerError) {
+        console.error(
+          "Paystack webhook ledger write failed",
+          ledgerError instanceof Error ? ledgerError.message : "unknown error",
+        );
+        return NextResponse.json({ error: "Could not record verified payment." }, { status: 500 });
+      }
+    }
 
-    const result = finalized as { user_id?: string | null; stock_shortfall?: boolean } | null;
+    const result = finalized as { user_id?: string | null; stock_shortfall?: boolean };
     if (result?.stock_shortfall) {
       console.warn("Stock shortfall detected in Paystack webhook for reference", reference);
     }

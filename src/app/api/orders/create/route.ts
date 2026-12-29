@@ -2,10 +2,17 @@ import { NextResponse } from "next/server";
 import { CART_UUID_PATTERN } from "@/lib/cart-utils";
 import { validateOrderLines } from "@/lib/order-variant-validation";
 import {
+  hasRequiredPreorderContract,
+  isInvalidPreorderRow,
+  isPreOrderSchemaIncomplete,
+  isPreOrderPurchasable,
   parsePreOrderAckPayload,
-  readFulfilmentFromRow,
+  PRE_ORDER_PRODUCT_COLUMNS,
+  PRE_ORDER_PROBE_COLUMN,
+  readPreorderInfoFromRow,
   validatePreOrderCheckout,
-  type ProductFulfilment,
+  type PreorderInfo,
+  type PreorderRuntime,
 } from "@/lib/preorder-contract";
 import { getPreOrderRuntime } from "@/lib/preorder-support";
 import { getCheckoutRuntimeStatus, initializePaystackTransaction, nairaToKobo } from "@/lib/paystack";
@@ -59,6 +66,70 @@ function callbackBaseOrigin(request: Request): string {
   if (hasConfiguredSiteUrl()) return getSiteUrl();
   const incoming = new URL(request.url);
   return incoming.origin;
+}
+
+type OrderAdmin = NonNullable<ReturnType<typeof getSupabaseAdminClient>>;
+type QueryError = { message?: string; code?: string | null };
+
+function isMissingFulfilmentType(error: QueryError): boolean {
+  const message = error.message?.toLowerCase() ?? "";
+  const namesType = message.includes(PRE_ORDER_PROBE_COLUMN);
+  if (!namesType) return false;
+  if (error.code === "42703") {
+    return message.includes("does not exist") || message.includes("undefined");
+  }
+  if (error.code === "PGRST204") {
+    return message.includes("could not find") || message.includes("not found") || message.includes("schema cache");
+  }
+  return message.includes("schema cache") &&
+    (message.includes("could not find") || message.includes("not found"));
+}
+
+/** Load the current public fulfilment contract independently of the catalogue cache. */
+async function loadOrderFulfilmentRows(
+  admin: OrderAdmin,
+  productIds: string[],
+  runtime: PreorderRuntime,
+): Promise<{ rows: Record<string, unknown>[]; error: QueryError | null; runtime: PreorderRuntime }> {
+  const query = (select: string) =>
+    admin.from("products").select(select).in("id", productIds);
+
+  // Always ask for the full public contract. If Admin deployed between the
+  // fresh probe and this query, a successful response is stronger evidence than
+  // the probe and must not be mistaken for a legacy in-stock row.
+  const result = await query(`id, ${PRE_ORDER_PRODUCT_COLUMNS}`);
+  if (!result.error && Array.isArray(result.data)) {
+    return {
+      rows: result.data as unknown as Record<string, unknown>[],
+      error: null,
+      runtime: { supported: true },
+    };
+  }
+
+  // Only a confirmed missing type column proves the untouched legacy schema.
+  // Missing configuration columns, permission errors, and malformed responses
+  // remain retryable failures rather than permission to sell as in-stock.
+  if (result.error && !runtime.supported && isMissingFulfilmentType(result.error)) {
+    const legacyResult = await query("id");
+    if (!legacyResult.error && Array.isArray(legacyResult.data)) {
+      return {
+        rows: legacyResult.data as unknown as Record<string, unknown>[],
+        error: null,
+        runtime: { supported: false },
+      };
+    }
+    return {
+      rows: [],
+      error: legacyResult.error ?? { message: "Legacy fulfilment query returned no row collection." },
+      runtime: { supported: false },
+    };
+  }
+
+  return {
+    rows: [],
+    error: result.error ?? { message: "Fulfilment query returned no row collection." },
+    runtime,
+  };
 }
 
 export async function POST(request: Request) {
@@ -144,74 +215,99 @@ export async function POST(request: Request) {
     normalizedItems.push({ product_id: productId, variant_id: variantId, quantity });
   }
 
-  // Pre-order fulfilment truth (Part 2.4): read the database's fulfilment state
-  // for the requested products first. The client never decides what is
-  // pre-order; on the legacy schema every line behaves exactly as before.
-  const preOrderRuntime = (await getPreOrderRuntime()) ?? { supported: false, globalEnabled: false };
-  let preOrderPayload: {
-    acknowledgements: Array<{
-      product_id: string;
-      variant_id: string | null;
-      acknowledged: true;
-      ackText: string;
-    }>;
-  } | null = null;
-  const preOrderStockExempt = new Set<string>();
-  let fulfilmentByProduct = new Map<string, ProductFulfilment>();
-  if (preOrderRuntime.supported) {
-    const { data: fulfilmentRows } = await admin
-      .from("products")
-      .select(
-        "id,fulfilment_type,pre_order_enabled,pre_order_estimate_min_days,pre_order_estimate_max_days,pre_order_message",
-      )
-      .in(
-        "id",
-        normalizedItems.map((item) => item.product_id),
-      );
-    fulfilmentByProduct = new Map<string, ProductFulfilment>(
-      ((fulfilmentRows ?? []) as Array<Record<string, unknown>>).map((row) => [
-        String(row.id),
-        readFulfilmentFromRow(row),
-      ]),
+  // Fulfilment truth always comes from the database. A cached probe can help
+  // the catalogue, but it must never be used to skip this order-time gate.
+  const preOrderRuntime = (await getPreOrderRuntime({ fresh: true })) ?? { supported: false };
+  if (isPreOrderSchemaIncomplete(preOrderRuntime)) {
+    return NextResponse.json(
+      { error: "We could not verify product availability. No order was created.", code: "product_unavailable" },
+      { status: 503, headers: noStoreHeaders },
     );
-    for (const item of normalizedItems) {
-      const fulfilment = fulfilmentByProduct.get(item.product_id);
-      if (
-        fulfilment?.type === "PRE_ORDER" &&
-        fulfilment.preOrder?.enabled === true &&
-        preOrderRuntime.globalEnabled &&
-        fulfilment.preOrder.estimateMinDays !== null &&
-        fulfilment.preOrder.estimateMaxDays !== null &&
-        fulfilment.preOrder.estimateMinDays > 0 &&
-        fulfilment.preOrder.estimateMaxDays >= fulfilment.preOrder.estimateMinDays
-      ) {
-        preOrderStockExempt.add(item.product_id);
+  }
+  const productIds = [...new Set(normalizedItems.map((item) => item.product_id))];
+  const fulfilmentResult = await loadOrderFulfilmentRows(admin, productIds, preOrderRuntime);
+  if (fulfilmentResult.error) {
+    console.error("Order fulfilment lookup failed", fulfilmentResult.error.code || "unknown");
+    return NextResponse.json(
+      { error: "We could not verify product availability. No order was created.", code: "product_unavailable" },
+      { status: 503, headers: noStoreHeaders },
+    );
+  }
+
+  const orderRuntime = fulfilmentResult.runtime;
+  const rowsById = new Map(
+    fulfilmentResult.rows.map((row) => [String(row.id), row] as const),
+  );
+  const checkoutLines: Array<{
+    productId: string;
+    variantId: string | null;
+    info: PreorderInfo | null;
+  }> = [];
+
+  for (const item of normalizedItems) {
+    const row = rowsById.get(item.product_id);
+    if (!row) {
+      return NextResponse.json(
+        {
+          error: "One of the products in your bag is no longer available. Please review your cart.",
+          code: "product_unavailable",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+        { status: 409, headers: noStoreHeaders },
+      );
+    }
+    if (!hasRequiredPreorderContract(row, orderRuntime)) {
+      return NextResponse.json(
+        { error: "We could not verify product availability. No order was created.", code: "product_unavailable" },
+        { status: 503, headers: noStoreHeaders },
+      );
+    }
+    const info = readPreorderInfoFromRow(row);
+    // If the probe and the actual query disagree, pre-orders remain blocked;
+    // untouched in-stock legacy rows can still use the existing flow.
+    const rowRuntime = orderRuntime.supported ? orderRuntime : { supported: false };
+    if (isInvalidPreorderRow(row, rowRuntime)) {
+      return NextResponse.json(
+        {
+          error: `This item is not available for Pre-Order right now (ID: ${item.product_id}). Please remove it from your bag.`,
+          code: "pre_order_unavailable",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+        { status: 400, headers: noStoreHeaders },
+      );
+    }
+    if (info?.fulfilmentType === "pre_order") {
+      if (!isPreOrderPurchasable(info, orderRuntime)) {
+        return NextResponse.json(
+          { error: "This Pre-Order is no longer available.", code: "pre_order_unavailable" },
+          { status: 400, headers: noStoreHeaders },
+        );
       }
     }
-    const gate = validatePreOrderCheckout(
-      normalizedItems.map((item) => ({
-        productId: item.product_id,
-        variantId: item.variant_id,
-        fulfilment: fulfilmentByProduct.get(item.product_id) ?? { type: "IN_STOCK", preOrder: null },
-      })),
-      parsePreOrderAckPayload(body.preOrder),
-      preOrderRuntime,
-    );
-    if (!gate.ok) {
-      return NextResponse.json(
-        { error: gate.error, code: gate.code ?? "pre_order_unavailable" },
-        { status: gate.code === "schema_unavailable" ? 503 : 400, headers: noStoreHeaders },
-      );
-    }
-    preOrderPayload = gate.payload ?? null;
+    checkoutLines.push({ productId: item.product_id, variantId: item.variant_id, info });
   }
+
+  const gate = validatePreOrderCheckout(
+    checkoutLines,
+    parsePreOrderAckPayload(body.preOrder),
+    orderRuntime,
+  );
+  if (!gate.ok) {
+    return NextResponse.json(
+      { error: gate.error, code: gate.code ?? "pre_order_unavailable" },
+      { status: gate.code === "schema_unavailable" ? 503 : 400, headers: noStoreHeaders },
+    );
+  }
+  const preOrderPayload = gate.payload ?? null;
 
   // Server-side variant + stock gate. The SQL RPC re-checks everything, but it
   // cannot say *which* option is wrong — this runs first so the customer gets a
   // precise message and no order row is written for an invalid selection.
-  // Valid pre-order lines are exempt from local stock limits (supplier-ordered).
+  // The validator reloads the rows and derives any stock exemption itself.
   const lineCheck = await validateOrderLines(admin, normalizedItems, {
-    stockExemptProductIds: preOrderStockExempt,
+    preOrderRuntime: orderRuntime,
   });
   if (!lineCheck.ok) {
     return NextResponse.json(

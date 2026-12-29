@@ -10,7 +10,7 @@ vi.mock("@/context/AuthContext", () => ({
 }));
 
 const historyRow = {
-  fulfilment_type: "PRE_ORDER",
+  fulfilment_type: "pre_order",
   fulfilment_status: "waiting_for_supplier",
   fulfilment_history: [
     { status: "pre_order_confirmed", at: "2026-12-12T10:05:00Z" },
@@ -18,7 +18,7 @@ const historyRow = {
   ],
   estimated_delivery_start: "2027-01-01",
   estimated_delivery_end: "2027-01-12",
-  pre_order_message_snapshot: "Ordered from our overseas supplier after successful payment.",
+  preorder_message: "Ordered from our overseas supplier after successful payment.",
 };
 
 afterEach(cleanup);
@@ -90,16 +90,17 @@ describe("tracking display panel (Part 3.2)", () => {
           supplier_tracking_number: "SF123456789CN",
           supplier_tracking_url: "https://track.example.com/SF123456789CN",
           local_tracking_number: "SDF-998877",
-          local_tracking_url: null,
+          local_tracking_url: "https://speedaf.example/track/SDF-998877",
           fulfilment_history: [{ status: "with_speedaf", at: "2027-01-05T12:00:00Z" }],
         }}
       />,
     );
     expect(screen.getByText("Supplier (Overseas)")).not.toBeNull();
     expect(screen.getByText("Speedaf (Nigeria)")).not.toBeNull();
-    // Only real URLs become links
-    const link = screen.getByRole("link", { name: /open tracking/i });
-    expect(link.getAttribute("href")).toBe("https://track.example.com/SF123456789CN");
+    // Supplier URLs stay private; only the intentional Speedaf URL becomes a link.
+    const links = screen.getAllByRole("link", { name: /open tracking/i });
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute("href")).toBe("https://speedaf.example/track/SDF-998877");
     // Latest verified status + timestamp shown
     expect(screen.getByText(/with speedaf/i)).not.toBeNull();
     expect(screen.getByText(/last update: 2027-01-05/i)).not.toBeNull();

@@ -6,19 +6,17 @@ import { settingsFromStore } from "@/lib/ai-profile";
 import { DEFAULT_STORE_SETTINGS } from "@/lib/store-settings";
 import type { AssistantContext } from "@/lib/ai-context";
 import type { Product, ProductVariant } from "@/types/product";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
 const settings = DEFAULT_STORE_SETTINGS;
 const ai = settingsFromStore(settings, null);
 
-const preOrderFulfilment: ProductFulfilment = {
-  type: "PRE_ORDER",
-  preOrder: {
-    enabled: true,
-    estimateMinDays: 14,
-    estimateMaxDays: 25,
-    message: "Ordered from our overseas supplier after successful payment.",
-  },
+const preOrderFulfilment: PreorderInfo = {
+  fulfilmentType: "pre_order",
+  preorderEnabled: true,
+  minDeliveryDays: 14,
+  maxDeliveryDays: 25,
+  preorderMessage: "Ordered from our overseas supplier after successful payment.",
 };
 
 const variant: ProductVariant = {
@@ -85,6 +83,31 @@ describe("three NEZUKO modes (Part 2)", () => {
     const prompt = buildSystemPrompt(contextWith(preOrder), new Set());
     expect(prompt).toContain("Pre-Order");
     expect(prompt).toContain("estimate, not a guaranteed date");
+  });
+
+  it("labels zero-stock pre-orders in the general catalogue prompt", () => {
+    const preOrder = sneaker({ fulfilment: preOrderFulfilment, stock_quantity: 0, variants: [] });
+    const general: AssistantContext = {
+      ...contextWith(preOrder),
+      page: { path: "/" },
+      productContext: undefined,
+    };
+    const prompt = buildSystemPrompt(general, new Set([preOrder.slug]));
+    expect(prompt).toContain("Pre-Order from overseas");
+    expect(prompt).toContain("14–25 days");
+    expect(prompt).toContain("estimate, not guaranteed");
+  });
+
+  it("does not call a pre-order recommendation ordinary in-stock inventory", () => {
+    const preOrder = sneaker({ fulfilment: preOrderFulfilment, stock_quantity: 0, variants: [] });
+    const general: AssistantContext = {
+      ...contextWith(preOrder),
+      page: { path: "/" },
+      productContext: undefined,
+    };
+    const answer = localOnlyAnswer(general, "Canvas Sneakers", []);
+    expect(answer.reply).toContain("available for pre-order");
+    expect(answer.reply).not.toContain("it's in stock");
   });
 
   it("homepage mode has no product-specific block", () => {

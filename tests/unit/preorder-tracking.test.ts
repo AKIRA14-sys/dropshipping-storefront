@@ -25,6 +25,8 @@ describe("tracking display from real records only (Part 3.2)", () => {
     expect(supplier.available).toBe(true);
     expect(supplier.records[0]!.kind).toBe("supplier");
     expect(supplier.records[0]!.label).toBe("Supplier (Overseas)");
+    expect(supplier.records[0]!.number).toBe("SF123456789CN");
+    expect(supplier.records[0]!.url).toBeNull();
     expect(supplier.latestStatus).toContain("In Transit");
 
     const both = trackingDisplayFor({
@@ -37,6 +39,16 @@ describe("tracking display from real records only (Part 3.2)", () => {
     expect(both.records.map((record) => record.kind)).toEqual(["supplier", "speedaf"]);
     expect(both.records[1]!.label).toBe("Speedaf (Nigeria)");
     expect(both.latestStatus).toContain("Speedaf");
+  });
+
+  it("never exposes a supplier URL even when a customer row contains one", () => {
+    const display = trackingDisplayFor({
+      supplier_tracking_number: "SF123",
+      supplier_tracking_url: "https://track.example.com/private",
+    });
+    expect(display.records).toHaveLength(1);
+    expect(display.records[0]!.number).toBe("SF123");
+    expect(display.records[0]!.url).toBeNull();
   });
 
   it("never shows a non-URL as a tracking link", () => {

@@ -10,6 +10,11 @@ import { formatDate, formatPrice } from "@/lib/utils";
 import { FulfilmentTimeline } from "@/components/account/FulfilmentTimeline";
 import { TrackingPanel } from "@/components/account/TrackingPanel";
 import { NotificationLog } from "@/components/account/NotificationLog";
+import { isPreorderSnapshotType } from "@/lib/preorder-contract";
+import {
+  mergeCustomerFulfilment,
+  type CustomerFulfilmentRow,
+} from "@/lib/order-fulfilment";
 
 interface OrderItem {
   id: string;
@@ -22,14 +27,22 @@ interface OrderItem {
   fulfilment_type?: string | null;
   fulfilment_status?: string | null;
   fulfilment_history?: unknown;
+  status?: string | null;
+  history?: unknown;
+  delivery_min_days?: number | null;
+  delivery_max_days?: number | null;
   estimated_delivery_start?: string | null;
   estimated_delivery_end?: string | null;
-  pre_order_message_snapshot?: string | null;
+  estimated_delivery_date?: string | null;
+  actual_delivery_date?: string | null;
+  preorder_message?: string | null;
   supplier_tracking_number?: string | null;
-  supplier_tracking_url?: string | null;
+  speedaf_tracking_number?: string | null;
+  speedaf_tracking_url?: string | null;
   local_tracking_number?: string | null;
   local_tracking_url?: string | null;
   tracking_updated_at?: string | null;
+  last_verified_tracking_update?: string | null;
 }
 
 interface Order {
@@ -88,19 +101,31 @@ export function OrderDetail({ orderId }: { orderId: string }) {
     }
     let cancelled = false;
     async function fetchOrder() {
+      const readFulfilment = async (): Promise<CustomerFulfilmentRow[]> => {
+        try {
+          const { data, error } = await client!.rpc("get_storefront_order_fulfilment", {
+            p_order_ids: [orderId],
+          });
+          return error ? [] : ((data ?? []) as CustomerFulfilmentRow[]);
+        } catch {
+          // Older databases do not have the safe RPC; basic order details remain
+          // available and no fulfilment state is fabricated.
+          return [];
+        }
+      };
       // Explicit columns only: customer-facing fields exclusively. Internal
       // admin notes and follow-up flags are never selected into a customer page.
       const primary = await client!
         .from("orders")
         .select(
           "id,tracking_code,status,payment_status,payment_plan,subtotal_amount_ngn,shipping_fee_ngn,commitment_fee_ngn,amount_paid_ngn,balance_due_ngn,balance_payment_token,delivery_pin,promo_gift_label,rider_name,rider_phone,shipping_zone_name,delivery_address,delivery_city,delivery_state,total_amount_ngn,currency_code,created_at," +
-            "order_items(id,product_name,variant_label,quantity,unit_price_ngn,line_total_ngn,currency_code,fulfilment_type,fulfilment_status,fulfilment_history,estimated_delivery_start,estimated_delivery_end,pre_order_message_snapshot,supplier_tracking_number,supplier_tracking_url,local_tracking_number,local_tracking_url,tracking_updated_at)",
+            "order_items(id,product_name,variant_label,quantity,unit_price_ngn,line_total_ngn,currency_code)",
         )
         .eq("id", orderId)
         .eq("user_id", userId!)
         .maybeSingle();
 
-      if (primary.error?.code === "42703") {
+      if (primary.error?.code === "42703" || primary.error?.code === "PGRST204") {
         const fallback = await client!
           .from("orders")
           .select(
@@ -111,14 +136,33 @@ export function OrderDetail({ orderId }: { orderId: string }) {
           .maybeSingle();
         if (cancelled) return;
         if (fallback.error) setError("Order details could not be loaded.");
-        else setOrder(fallback.data as Order | null);
+        else {
+          const data = fallback.data as Order | null;
+          const fulfilment = await readFulfilment();
+          if (cancelled) return;
+          setOrder(
+            data
+              ? { ...data, order_items: mergeCustomerFulfilment(data.order_items ?? [], fulfilment) }
+              : null,
+          );
+        }
         setLoading(false);
         return;
       }
 
       if (cancelled) return;
-      if (primary.error) setError("Order details could not be loaded.");
-      else setOrder(primary.data as Order | null);
+      if (primary.error) {
+        setError("Order details could not be loaded.");
+      } else {
+        const data = primary.data as Order | null;
+        const fulfilment = await readFulfilment();
+        if (cancelled) return;
+        setOrder(
+          data
+            ? { ...data, order_items: mergeCustomerFulfilment(data.order_items ?? [], fulfilment) }
+            : null,
+        );
+      }
       setLoading(false);
     }
 
@@ -218,12 +262,12 @@ export function OrderDetail({ orderId }: { orderId: string }) {
                 {item.product_name}
                 {item.variant_label ? ` (${item.variant_label})` : ""} × {item.quantity}
                 <small>{formatPrice(Number(item.unit_price_ngn), itemCurrency)} each</small>
-                {item.fulfilment_type === "PRE_ORDER" && (
+                {isPreorderSnapshotType(item.fulfilment_type) && (
                   <small className="order-item-fulfilment">Pre-Order · Ships from overseas</small>
                 )}
               </span>
               <strong>{formatPrice(Number(item.line_total_ngn), itemCurrency)}</strong>
-              {item.fulfilment_type === "PRE_ORDER" && (
+              {isPreorderSnapshotType(item.fulfilment_type) && (
                 <div className="order-item-preorder-panels">
                   <FulfilmentTimeline item={item} />
                   <TrackingPanel item={item as unknown as Record<string, unknown>} />

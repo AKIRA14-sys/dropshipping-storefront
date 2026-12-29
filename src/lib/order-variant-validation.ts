@@ -1,4 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  hasRequiredPreorderContract,
+  isInvalidPreorderRow,
+  isPreOrderSchemaIncomplete,
+  isPreOrderPurchasable,
+  preOrderContractColumnsForRuntime,
+  readPreorderInfoFromRow,
+  type PreorderRuntime,
+} from "@/lib/preorder-contract";
 
 export interface ValidatedLine {
   product_id: string;
@@ -22,7 +31,9 @@ export interface VariantValidationFailure {
     | "variant_inactive"
     | "insufficient_stock"
     | "price_changed"
-    | "currency_unsupported";
+    | "currency_unsupported"
+    | "pre_order_unavailable"
+    | "invalid_quantity";
   productId: string;
   variantId: string | null;
 }
@@ -31,7 +42,7 @@ export type VariantValidationResult =
   | { ok: true; lines: ValidatedLine[]; subtotalNgn: number }
   | { ok: false; failure: VariantValidationFailure };
 
-interface RawProductRow {
+interface RawProductRow extends Record<string, unknown> {
   id: string;
   name: string;
   price_ngn: number | string;
@@ -88,25 +99,38 @@ export async function validateOrderLines(
   admin: SupabaseClient,
   items: { product_id: string; variant_id: string | null; quantity: number }[],
   options?: {
-    /**
-     * Products whose lines are not limited by local stock: valid pre-order items
-     * (ordered from the supplier after payment). The caller builds this set from
-     * the database's fulfilment truth; it is empty on the legacy schema.
-     */
-    stockExemptProductIds?: ReadonlySet<string>;
+    /** Runtime state is checked again against the freshly loaded product row. */
+    preOrderRuntime?: PreorderRuntime;
   },
 ): Promise<VariantValidationResult> {
-  const stockExempt = (productId: string) => options?.stockExemptProductIds?.has(productId) === true;
+  const runtime = options?.preOrderRuntime ?? { supported: false };
   const productIds = [...new Set(items.map((item) => item.product_id))];
+  const contractColumns = preOrderContractColumnsForRuntime(runtime);
+  const contractSelect = contractColumns ? `, ${contractColumns}` : "";
+
+  // Unknown schema state is never permission to assume an in-stock row. The
+  // route reports this before order creation; keep the validator fail-closed
+  // for direct callers too.
+  if (isPreOrderSchemaIncomplete(runtime)) {
+    return {
+      ok: false,
+      failure: {
+        error: "We could not verify product fulfilment. Please try again.",
+        code: "product_unavailable",
+        productId: productIds[0] ?? "",
+        variantId: null,
+      },
+    };
+  }
 
   const { data, error } = await admin
     .from("products")
     .select(
-      "id, name, price_ngn, currency_code, stock_quantity, active, categories(active), product_variants(id, label, sku, options, price_ngn, stock_quantity, active)",
+      `id, name, price_ngn, currency_code, stock_quantity, active${contractSelect}, categories(active), product_variants(id, label, sku, options, price_ngn, stock_quantity, active)`,
     )
     .in("id", productIds);
 
-  if (error || !data) {
+  if (error || !Array.isArray(data)) {
     return {
       ok: false,
       failure: {
@@ -125,6 +149,17 @@ export async function validateOrderLines(
   let subtotalNgn = 0;
 
   for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20) {
+      return {
+        ok: false,
+        failure: {
+          error: "Each cart line must contain between 1 and 20 units. Please review your bag.",
+          code: "invalid_quantity",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+      };
+    }
     const product = products.get(item.product_id);
     if (!product || product.active !== true || !categoryActive(product)) {
       return {
@@ -137,6 +172,47 @@ export async function validateOrderLines(
         },
       };
     }
+
+    // The exemption is derived from this fresh row, never from the browser or
+    // a caller-provided set. A supported schema must not be bypassed by a
+    // response that omitted fulfilment columns altogether.
+    if (!hasRequiredPreorderContract(product, runtime)) {
+      return {
+        ok: false,
+        failure: {
+          error: "We could not verify this product's fulfilment. Please refresh your bag and try again.",
+          code: "product_unavailable",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+      };
+    }
+    if (isInvalidPreorderRow(product, runtime)) {
+      return {
+        ok: false,
+        failure: {
+          error: `${product.name} is not available for Pre-Order right now. Please review your bag.`,
+          code: "pre_order_unavailable",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+      };
+    }
+    const fulfilment = readPreorderInfoFromRow(product);
+    const preOrderPurchasable =
+      fulfilment?.fulfilmentType === "pre_order" && isPreOrderPurchasable(fulfilment, runtime);
+    if (fulfilment?.fulfilmentType === "pre_order" && !preOrderPurchasable) {
+      return {
+        ok: false,
+        failure: {
+          error: `${product.name} is paused or unavailable for Pre-Order. Please review your bag.`,
+          code: "pre_order_unavailable",
+          productId: item.product_id,
+          variantId: item.variant_id,
+        },
+      };
+    }
+    const stockExempt = preOrderPurchasable;
 
     if (String(product.currency_code ?? "NGN").toUpperCase() !== "NGN") {
       return {
@@ -166,7 +242,7 @@ export async function validateOrderLines(
 
     if (!item.variant_id) {
       const stock = Number(product.stock_quantity ?? 0);
-      if (!stockExempt(item.product_id) && stock < item.quantity) {
+      if (!stockExempt && stock < item.quantity) {
         return {
           ok: false,
           failure: {
@@ -221,7 +297,7 @@ export async function validateOrderLines(
 
     const variantStock = Number(variant.stock_quantity ?? 0);
     const summary = optionSummary(variant.options, variant.label);
-    if (!stockExempt(item.product_id) && variantStock < item.quantity) {
+    if (!stockExempt && variantStock < item.quantity) {
       return {
         ok: false,
         failure: {

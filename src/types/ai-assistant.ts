@@ -47,6 +47,7 @@ export interface AiProductCard {
   priceNgn: number;
   compareAtNgn: number | null;
   imageUrl: string | null;
+  /** Purchasable now: physical stock or a valid pre-order, not a stock count. */
   inStock: boolean;
   categoryName: string;
   variantId: string | null;

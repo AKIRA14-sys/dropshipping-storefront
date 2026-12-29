@@ -1,163 +1,130 @@
-# NEXTVO Pre-Order Integration — Storefront Audit & Admin Contract (Part 1)
+# NEXTVO Pre-Order Admin ↔ Storefront Integration
 
-Date: 2026-12-12 · Branch: `arena/86111e79-dropshipping-storefront` (from `main@39fefc4` =
-merged PR #22) · Scope: storefront-side integration with the NEXTVO Admin Pre-Order system
-(shared Supabase project). The Admin repository is **read-only** for this work.
+**Review date:** 2026-12-12
+**Storefront branch:** `arena/86111e79-dropshipping-storefront`
+**Admin source inspected read-only:** `AKIRA14-sys/nextvo-admin`, `main` at `dca8d79c9176ceaa18dbe7b76d99493b973debb0`
+**Database access:** none. This is a repository and schema review, not a live Supabase inspection. Migration 017 has not been executed, deployed, or browser-verified; the live state of proposed migration 014 is also unknown.
 
----
+## 1. Source-of-truth decision
 
-## 1. Existing storefront architecture (audited — preserved, not rebuilt)
+The Admin repository already owns the pre-order product configuration, purchase-time fulfilment snapshots, event history, and verified-payment confirmation trigger. The Storefront must consume those structures rather than create a parallel fulfilment model.
 
-| Layer              | Implementation                                                                                                                                                                                                                                                               |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Framework          | Next.js 16.4.6 App Router, React 19, TypeScript 5.8, hand-authored CSS (`docs/design-system.md` tokens; no Tailwind/animation libs)                                                                                                                                          |
-| Product listing    | `/shop`, `/categories/[slug]`, `/explore`, `/new-arrivals`, `/offers` via `src/lib/products.ts` (embed-fallback ladder, 5,000-item cap, error≠empty)                                                                                                                         |
-| Product detail     | `src/app/products/[slug]/page.tsx` + `ProductGallery`/`ProductPurchasePanel`/`VariantSelector`; tri-state lookup (ready/not-found/unavailable)                                                                                                                               |
-| Categories         | `src/lib/categories.ts` + `src/data/categories.ts`; `categories!inner` filters keep unpublished children hidden                                                                                                                                                              |
-| Supabase           | `src/lib/supabase/{client,server}.ts` — anon/public client for catalog, server-only admin client; URL guard (https or localhost)                                                                                                                                             |
-| Cart               | `CartContext` — guest localStorage + device token, per-user mirror merge, variant-aware lines, server revalidation via `POST /api/catalog/verify`                                                                                                                            |
-| Checkout           | `CheckoutForm` → `POST /api/orders/create` → **`create_checkout_order(p_user_id, p_customer_email, p_delivery, p_items)`** (security-definer RPC: authoritative prices, stock, variants, shipping) → Paystack init → `orders/verify` + signed webhooks (fail-closed preview) |
-| Orders/history     | `track_public_order(tracking_code, email)` RPC (public), account pages (`/account/orders/[id]`) via service-role reads                                                                                                                                                       |
-| Auth               | Supabase email/password (`AuthContext`), account isolation enforced server-side                                                                                                                                                                                              |
-| Mobile             | Mobile bottom nav + safe-area, drawer layout, 320–412px verified in QA                                                                                                                                                                                                       |
-| Variants/inventory | `product_variants` (JSONB options) + `product_variant_options` (012); required-selection gating; `variantsUnverified` purchase safety (PR #22)                                                                                                                               |
-| Notifications      | Display surfaces (toast, order pages); Admin owns outbound automation                                                                                                                                                                                                        |
+There is **no verified global pre-order purchase switch** in the inspected Admin code:
 
-## 2. Admin repository inspection (read-only) — REAL contracts found
+- `nextvo_store_settings` has a `preorder` JSON row for operational settings such as the sales threshold; it is not a Storefront purchase switch.
+- The Control Center `store_settings` allowlist contains payment, delivery, promotion, return, and video settings, but no pre-order enablement field.
+- The purchase control is per product: `products.fulfilment_type` and `products.preorder_enabled`.
 
-Inspected `AKIRA14-sys/nextvo-admin` main (`5210530`, PR #34) **and all 17 remote branches**:
+Do not add `store_settings.preorder_enabled`, a client global snapshot, or a second global gate. A future global business rule would need a separately approved Admin schema and write path.
 
-### 2.1 Shared schema that exists today (verified names, with provenance)
+## 2. Verified Admin contract
 
-- **`public.orders`** — `id, tracking_code ('AK-…'), customer_*, delivery_*, status CHECK IN
-('awaiting_payment','confirmed','processing','shipped','delivered','cancelled'),
-total_amount_ngn, payment_status/payment_plan/payment_provider/payment_reference,
-paystack_access_code, paid_at, amount_paid_ngn, balance_due_ngn, rider_name, rider_phone,
-delivery_pin, admin_note, follow_up_at, updated_at`
-  (storefront `supabase/migrations/004_orders_and_public_rpc.sql`, `008`, `009`;
-  admin `supabase/admin-setup.sql` (admin_note/follow_up_at),
-  `20261205100000_nextvo_control_center_settings_orders.sql`).
-- **`public.order_items`** — `id, order_id, product_id (set null on delete), product_name,
-unit_price_ngn, quantity (1–20), line_total_ngn, variant_id, variant_label, sku`
-  (004 + 009). Price/variant snapshots already preserved per line.
-- **Order creation RPC** — `create_checkout_order(p_user_id, p_customer_email, p_delivery jsonb,
-p_items jsonb)` — re-prices from catalog, validates stock/variants/shipping server-side
-  (009). This is the only order-creation path; the storefront never inserts orders directly.
-- **Public tracking RPC** — `track_public_order(p_tracking_code, p_email)` returns a
-  hand-built jsonb (never raw rows) — safe by construction (004).
-- **Dispatch RPC (Admin)** — `nextvo_admin_dispatch_order(p_order_id, rider_name, rider_phone,
-p_status, p_delivery_pin)` — validates the 6-status enum, pins scope so Admin cannot edit
-  prices from the dispatch form. The storefront `/track` page reads `rider_name, rider_phone,
-status, delivery_pin`.
-- **Private supplier boundary** — `public.nextvo_admin_product_details`
-  (`local_sourcing_cost_ngn`, `source_data` jsonb with internal supplier cost/URL) +
-  `nextvo_inventory_history`, `nextvo_import_history`, `nextvo_verified_payments`,
-  `nextvo_product_audit`, `nextvo_payment_events`. **Never queried by the storefront;
-  supplier costs/profit/URLs must never appear in any customer API or page.**
-- **Notification infra (Admin-owned)** — `nextvo_notification_log`
-  (`channel default 'whatsapp', order_id, template, recipient_masked, status IN
-('sent','failed','skipped'), error_summary, created_at`) + `nextvo_notification_rules`.
-  Outbound automation stays Admin-side; the storefront only _displays_ log entries.
-- **Store settings** — storefront `store_settings` (id='default') is the live shared
-  settings row (delivery fees, POD, returns, promos). Admin writes via its control center.
+| Area | Inspected Admin structure and meaning |
+| --- | --- |
+| Product mode | `public.products.fulfilment_type`: exact lowercase `in_stock` or `pre_order`; `is_preorder` is generated from it. |
+| Product pause switch | `public.products.preorder_enabled`: whether new pre-orders are accepted for that product. |
+| Estimates | `preorder_delivery_min_days` (default 14) and `preorder_delivery_max_days` (default 25). Admin permits non-negative values and requires `max >= min`; zero is valid. |
+| Public message | `products.preorder_message`; this is public configuration, not an internal supplier note. |
+| Private economics | `nextvo_admin_product_details.preorder_supplier_cost_ngn` and `preorder_supplier_shipping_cost_ngn`, plus generated/derived totals and profit. Never expose these to customers. |
+| Purchase snapshot | `nextvo_order_item_fulfilment`, one row per captured pre-order item. It snapshots type, estimates/message, economics, status, tracking, and delivery dates at purchase. |
+| Capture trigger | `nextvo_capture_preorder_fulfilment()` runs after `order_items` insert and creates a snapshot only for pre-order products. A null snapshot status means captured but not payment-confirmed. |
+| Event log | `nextvo_order_fulfilment_events`: `order_id`, `order_item_id`, `event_type`, `from_status`, `to_status`, `detail`, `actor_id`, `actor_kind`, `created_at`. It is append-only for browser roles. |
+| Payment ledger | `nextvo_verified_payments`: provider/reference/order/amount/currency/method/status/created/verified fields, with unique `(provider, payment_reference)` and verified timestamp consistency. |
+| Confirmation trigger | Admin's `nextvo_mark_preorder_confirmed()` advances null pre-order snapshot statuses to `preorder_confirmed` for verified ledger rows. Migration 017 replaces that function with the same transition plus full-settlement/reference guards, because Admin's webhook can record a partial POD commitment. |
 
-### 2.2 Pre-order layer — MISSING (as of 2026-12-12)
+The inspected Admin schema has no `carrier_name`, `estimated_delivery_start`, or `estimated_delivery_end` fields on the fulfilment snapshot. Use the actual estimate/date fields listed above.
 
-No pre-order code, migration, table or column exists on any Admin branch (`grep` across
-`src/`, `supabase/`; `git ls-remote` shows no pre-order branches). The following pieces
-of the target system are **not yet implemented by the Admin session**:
+## 3. Storefront normalized contract
 
-1. Product fulfilment type (`IN_STOCK` / `PRE_ORDER`) on published products.
-2. Pre-order enable/disable control (global) and per-product switch.
-3. Per-product delivery estimates (min/max days) and public pre-order message.
-4. Order-item fulfilment snapshots (ack text, ack timestamp, estimate, message, price snapshot).
-5. Pre-order fulfilment statuses (the 11-state vocabulary) + per-item history.
-6. Estimated delivery date range persistence.
-7. Supplier tracking number/URL vs Nigerian last-mile tracking (Speedaf) fields.
+`src/lib/preorder-contract.ts` is the display/normalization boundary. It does not rename database columns in SQL.
 
-## 3. Integration adapter (the documented seam)
+| Admin/database field | Storefront normalized property |
+| --- | --- |
+| `fulfilment_type` | `PreorderInfo.fulfilmentType` |
+| `preorder_enabled` | `PreorderInfo.preorderEnabled` |
+| `preorder_delivery_min_days` | `PreorderInfo.minDeliveryDays` |
+| `preorder_delivery_max_days` | `PreorderInfo.maxDeliveryDays` |
+| `preorder_message` | `PreorderInfo.preorderMessage` |
 
-Because the Admin pre-order implementation is not committed, the storefront ships a
-**fail-closed adapter** instead of an invented parallel system:
+The old provisional names `pre_order_enabled`, `pre_order_estimate_min_days`, `pre_order_estimate_max_days`, and `pre_order_message` are not Admin schema names and must not be added as duplicate columns.
 
-- **`src/lib/preorder-contract.ts`** — the ONLY module that knows pre-order field names.
-  It defines: the fulfilment type enum, the 11-status vocabulary with display labels,
-  the delivery-date-range calculator, the dynamic acknowledgement text builder, defensive
-  row readers (absent fields ⇒ today's in-stock behaviour), and a cached schema probe
-  (`detectPreOrderSupport`) that activates pre-order features **only** when the shared DB
-  actually carries the contract columns (once-per-table diagnostic when missing).
-- **`supabase/migrations/014_preorder_storefront_adapter.sql`** — the PROPOSED, additive,
-  idempotent schema (products fields, store_settings switch, order-item snapshot/status/
-  tracking columns, and a backward-compatible `create_checkout_order(..., p_pre_order jsonb
-default null)` replacement that validates acknowledgements server-side). **NOT APPLIED** —
-  applying it (or the Admin session's equivalent) is an owner/Admin action.
-- **Reconciliation procedure** — when the Admin session lands its real schema, compare it to
-  §3.1; if names differ, update ONLY `preorder-contract.ts` (+ the 014 file to match or drop
-  it in favour of the Admin migration). No other storefront file references pre-order field
-  names.
+### Schema-state behavior
 
-**Fail-closed semantics (both states):**
+| Shared database state | Storefront behavior |
+| --- | --- |
+| Untouched legacy schema (no `fulfilment_type`) | Existing in-stock catalogue/checkout remains unchanged; pre-order features are not activated. |
+| Type-only or partial contract | In-stock rows may remain available, but pre-order rows are hidden or rejected because their configuration cannot be verified. |
+| Complete normalized contract | Only exact lowercase `pre_order`, `preorder_enabled = true`, and a valid ordered estimate range are purchasable. |
+| Paused but valid pre-order | Remains identifiable in catalogue/sitemap data with an unavailable state; it cannot be added or checked out. |
+| Malformed pre-order configuration | Hidden/rejected and never silently sold as in-stock. Unknown probe/query failures fail closed. |
+| Uppercase historical values | May be normalized for historical display only; they never activate a product or checkout line. |
 
-| Shared-DB state                                                     | Storefront behaviour                                                                                                                                                                                                                                         |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Contract columns absent                                             | Exactly today's experience: all products in-stock fulfilment; no badges; checkout unchanged. Pre-order APIs return `preOrderReady: false`.                                                                                                                   |
-| Contract columns present                                            | `fulfilment_type` authoritative; `PRE_ORDER` products require acknowledgement, get badges/estimates/messages; in-stock flow unchanged. Global `store_settings.pre_order_enabled = false` forces everything to the in-stock presentation (Admin kill switch). |
-| Columns present but data invalid (e.g. PRE_ORDER without estimates) | Product treated as **not purchasable** (safe fallback), error logged — never silently sold as in-stock.                                                                                                                                                      |
+The schema probe is cached per server process. Product rows and the per-product pause value are re-read for catalogue/checkout decisions; a schema migration requires the normal server restart/revalidation process.
 
-### 3.1 Provisional contract (to confirm against the Admin session's real schema)
+## 4. Checkout and payment flow
 
-```
-products.fulfilment_type        text    'IN_STOCK' | 'PRE_ORDER'   (default 'IN_STOCK')
-products.pre_order_enabled      boolean (per-product switch, default false)
-products.pre_order_estimate_min_days  int   1..120   (required when PRE_ORDER)
-products.pre_order_estimate_max_days  int   1..180   (required when PRE_ORDER)
-products.pre_order_message      text    public message (default '')
+1. `POST /api/orders/create` authenticates the user and reloads fresh product, category, variant, price, currency, publication, and fulfilment rows. Browser cart snapshots are not proof of availability.
+2. A pre-order requires exact type, enabled state, valid estimates, and a per-line acknowledgement. The server rebuilds the canonical acknowledgement from fresh database estimates; client-supplied estimates, prose, statuses, and snapshots are not authoritative.
+3. Only valid pre-order lines bypass physical product/variant stock. Active/published checks, required variant selection, the 20-unit line cap, NGN/payment rules, credits, promotions, shipping, and POD behavior remain in force.
+4. The route calls `create_checkout_order` with `p_profile_id` and, when pre-order lines exist, the proposed `p_pre_order` argument. Pure in-stock carts retain the legacy five-argument call shape.
+5. Migration 017 provides a six-argument checkout function and a five-argument compatibility wrapper. It locks the submitted product rows before validation and Admin capture, rechecks configuration and exact canonical acknowledgement, verifies that Admin captured each snapshot, and appends the accepted acknowledgement to the Admin event log. Checkout and payment routes use a fresh schema probe rather than a stale process-lifetime legacy result.
+6. Migration 017 also overrides `finalize_paid_paystack_order(text,bigint,text)` using migration 010's payment/POD behavior. It skips physical stock reservation only for lines whose **purchase-time Admin snapshot** is `pre_order`; ordinary lines retain the existing stock behavior. Finalization resolves one reference across both initial and balance columns and rejects same-row or cross-order ambiguity before changing an order.
+7. `recordVerifiedPaystackPayment` calls the service-role-only `record_verified_paystack_payment(text,uuid,bigint,text)` after Paystack verification/finalization. The SQL function checks reference ownership, currency, required settlement amount, and full settlement. An initial partial POD commitment is not confirmation evidence; a final balance reference is required after a partial commitment.
+8. Signed webhooks, initial verification, balance verification, and paid-order retries use the same idempotent ledger path. A paid retry re-verifies with Paystack instead of trusting `orders.payment_status` or skipping a previously failed ledger write. A webhook ledger failure returns 500 so Paystack retries; an unknown schema returns 503 before finalization.
 
-store_settings.pre_order_enabled boolean (global Admin kill switch, default false)
+Migration 017 also replaces Admin's confirmation trigger function with full-settlement, matching-reference, currency, and amount checks. This closes the race where Admin's signed webhook records a partial POD commitment before Storefront finalization. If Admin's webhook wrote the ledger first, the Storefront's idempotent retry re-fires the guarded trigger after finalization without rewriting the verified evidence. Keep Paystack's Dashboard webhook pointed at the Storefront `/api/webhooks/paystack` route, as documented in the README. The Storefront must not restore the removed app-side `markPreOrderItemsConfirmed*` helpers.
 
-order_items.fulfilment_type     text    snapshot at purchase
-order_items.fulfilment_status   text    11-state pre-order vocabulary or local states
-order_items.fulfilment_history  jsonb   [{status, at, note?}] verified updates only
-order_items.pre_order_ack_at    timestamptz
-order_items.pre_order_ack_text  text    exact acknowledged sentence
-order_items.estimated_delivery_start / _end  date   snapshot of the range shown
-order_items.supplier_tracking_number / _url  text
-order_items.local_tracking_number / _url     text   (e.g. Speedaf)
-order_items.tracking_updated_at             timestamptz
-```
+## 5. Customer-safe order reads
 
-Pre-order fulfilment status vocabulary (Part 3.1, stored as snake_case keys):
-`pre_order_confirmed → waiting_for_supplier → ordered_from_supplier →
-awaiting_supplier_dispatch → in_transit → arrived_nigeria → with_speedaf →
-out_for_delivery → delivered`, plus `delayed` and `cancelled_refunded` as exceptions.
-Only Admin writes fulfilment progress; the storefront displays verified values and never
-fabricates transitions. `orders.status` keeps its existing 6-state local flow untouched.
+Account detail/history use `get_storefront_order_fulfilment(uuid[])`, a security-definer function with an SQL ownership check against `auth.uid()`. It is executable by `authenticated`, not by `anon` or the public role.
 
-## 4. Product data integration (public-only guarantee)
+The projection returns customer-safe snapshot type/status, estimates/message, product/variant labels, estimated/actual dates, supplier tracking number, Nigerian Speedaf tracking number/URL, last verified tracking update, and selected event type/status/timestamp fields.
 
-The storefront reads published products through the existing catalog layer
-(`products` + `product_images` + `product_variants` + `product_variant_options`), which
-already enforces `active` filtering and category joins. The adapter adds only the public
-pre-order fields of §3.1. Supplier purchase costs, supplier shipping costs, estimated
-profit, supplier URLs and internal Admin notes live in `nextvo_admin_product_details` /
-`orders.admin_note` / `orders.follow_up_at` and are **never selected** by storefront code
-(order views use explicit column lists or safe RPC jsonb, never `select *`).
+It deliberately excludes:
 
-## 5. Missing Admin dependencies (blocking real activation)
+- supplier costs, selling-price economics, estimated profit, and private product details;
+- supplier tracking URLs (even if an old row happens to contain one; the display reader ignores them);
+- raw event `detail`, actor data, admin notes, and private settings.
 
-1. Admin session must commit/apply its pre-order schema (or approve §3.1 / migration 014).
-2. Owner must apply the agreed migration to the shared Supabase project (storefront will
-   not apply SQL to production).
-3. Admin confirmation of: fulfilment status vocabulary, tracking field semantics
-   (supplier vs last-mile), and who writes `fulfilment_history` entries.
-4. Notification templates for pre-order stages (Admin-side `nextvo_notification_rules`)
-   — storefront display already conforms to `nextvo_notification_log`.
+`src/lib/order-fulfilment.ts` merges only that projection into explicitly selected customer order rows. Direct customer reads of Admin fulfilment/event tables are not an acceptable substitute.
 
-## 6. Performance & live-data approach (Part 1.5)
+Admin status codes remain stored values. Display aliases include `preorder_confirmed → pre_order_confirmed`, `waiting_to_order → waiting_for_supplier`, `in_transit_from_china → in_transit`, and `arrived_in_nigeria → arrived_nigeria`; cancelled/refunded remain distinguishable in raw history even when sharing a display exception label.
 
-No new catalogue scans: pre-order fields ride along the existing product selects (one
-query). Schema detection is cached per process. Delivery date ranges are computed
-client/server-side from two ints (no extra queries). Notification display reads only the
-current order's log entries (indexed by `order_id`). Admin product updates flow to the
-storefront automatically (force-dynamic pages + `/api/catalog/verify` revalidation), so
-pre-order changes need no manual recreation.
+## 6. Migration 017 manual review and rollback
+
+`supabase/migrations/017_preorder_storefront_admin_adapter.sql` is a **new repository-reviewed draft; it has not been applied**. The committed `014_preorder_storefront_adapter.sql` remains unchanged and is obsolete; do not apply it as part of this repair. Live schema/RLS and migration-history review is still required before an owner applies 017:
+
+- Apply/verify Storefront migrations 010 and 011 and Admin foundation/capture migrations `20261217100000` and `20261217110000` first. The draft checks the Admin tables, capture function/trigger, and five product columns and fails closed if they are absent.
+- Review the live function signatures and existing data/RLS before execution. Do not assume the repository-only checks prove live compatibility.
+- Confirm the six-argument checkout signature, five-argument wrapper, finalizer signature, ledger signature, and safe-read signature are the intended ones.
+- Confirm the transaction, product row locks, snapshot guard, canonical acknowledgement, pre-order stock exemption, finalizer snapshot skip, guarded Admin confirmation trigger, ledger locking/idempotency, and service-role/authenticated grants.
+- Test Pay Now, mixed-cart, POD commitment, final balance, repeated webhook, Admin-webhook-before-finalization, and paid-retry paths against a staging database.
+- Confirm customers cannot read private costs/profit, raw event details, supplier URLs, or another user's orders through the safe RPC.
+
+### Exact manual Supabase steps (owner/staging only; not run here)
+
+1. Inspect the target project's migration history in Supabase/CLI. Confirm whether `014_preorder_storefront_adapter.sql` was ever applied. **Do not apply it.** If its obsolete objects are already present, stop and review cleanup with the owner; do not delete order, fulfilment, or payment data.
+2. In a dedicated staging project, apply the existing Admin prerequisites in this order: `20261217100000_nextvo_preorder_foundation.sql`, then `20261217110000_nextvo_preorder_capture.sql`. Apply any later Admin migrations required by the deployed Admin version as well; inspect them rather than assuming their state.
+3. Open `supabase/migrations/017_preorder_storefront_admin_adapter.sql` in the Supabase SQL Editor, review the complete transaction, and run it once only after the prerequisite and live-signature checks above pass.
+4. Confirm the deployed signatures read-only with:
+   ```sql
+   select p.proname, pg_get_function_identity_arguments(p.oid)
+   from pg_proc p
+   join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public'
+     and p.proname in (
+       'create_checkout_order',
+       'finalize_paid_paystack_order',
+       'record_verified_paystack_payment',
+       'get_storefront_order_fulfilment'
+     )
+   order by p.proname, pg_get_function_identity_arguments(p.oid);
+   ```
+   Confirm the six-argument `create_checkout_order(..., uuid, jsonb)`, its five-argument wrapper, and the other three signatures before calling them from the Storefront.
+5. Run the staging cases in `tests/database/README.md`, including two-user RLS/privacy checks, mixed carts, POD commitment/final balance, repeated webhooks, and Admin-webhook-before-finalization. Only after those pass should an owner deploy the Storefront and apply the same reviewed migration to production.
+
+Rollback must restore migration 011's five-argument checkout body, migration 010's finalizer, and Admin capture migration `20261217110000`'s original confirmation function. Then drop only the six-argument checkout, ledger RPC, and safe-read RPC introduced by 017. Do not drop Admin tables, triggers, events, snapshots, or ledger history.
+
+## 7. Verification boundary
+
+Repository checks cover TypeScript, lint, focused pre-order/cart/order/API tests, catalogue fallback behavior, and static SQL parsing. They do **not** execute PostgreSQL/PLpgSQL, inspect live Supabase schema/RLS, deploy the migration, or perform real browser/mobile verification. Those remain owner/staging checks.

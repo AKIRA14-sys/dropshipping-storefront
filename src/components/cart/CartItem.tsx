@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { CartLine } from "@/types/cart";
 import { formatPrice, isOptimizableImageSrc } from "@/lib/utils";
 import { linePrice } from "@/lib/cart-utils";
+import { productCanPreorder, productIsPreorder } from "@/lib/catalog-helpers";
+import { PRE_ORDER_DISCLOSURE, PRE_ORDER_PAYMENT_DISCLOSURE } from "@/lib/preorder-contract";
 
 export function CartItem({
   line,
@@ -15,6 +17,8 @@ export function CartItem({
 }) {
   const { product, quantity, variantLabel } = line;
   const price = linePrice(line);
+  const preOrder = productIsPreorder(product);
+  const preOrderAvailable = productCanPreorder(product);
   return (
     <article className="cart-row">
       <Link href={`/products/${product.slug}`} className="cart-thumb">
@@ -34,20 +38,21 @@ export function CartItem({
           {product.name}
         </Link>
         {variantLabel && <span className="cart-variant-label">Option: {variantLabel}</span>}
-        {product.fulfilment?.type === "PRE_ORDER" &&
-          !product.preOrderBlocked &&
-          product.fulfilment.preOrder && (
-            <span className="cart-fulfilment-label">
-              Pre-Order · Ships from overseas
-              {product.fulfilment.preOrder.estimateMinDays !== null &&
-                product.fulfilment.preOrder.estimateMaxDays !== null && (
-                  <>
-                    {" — "}Estimated delivery: {product.fulfilment.preOrder.estimateMinDays}–
-                    {product.fulfilment.preOrder.estimateMaxDays} days
-                  </>
-                )}
+        {preOrder && (
+          <div className="cart-fulfilment-label">
+            <span>
+              Pre-Order{preOrderAvailable ? "" : " · Paused"} · Ships from overseas
+              {product.fulfilment?.minDeliveryDays != null && product.fulfilment.maxDeliveryDays != null && (
+                <>
+                  {" — "}Estimated delivery: {product.fulfilment.minDeliveryDays}–
+                  {product.fulfilment.maxDeliveryDays} days (estimate, not a guaranteed date)
+                </>
+              )}
             </span>
-          )}
+            <span>{PRE_ORDER_DISCLOSURE}</span>
+            <span>{PRE_ORDER_PAYMENT_DISCLOSURE}</span>
+          </div>
+        )}
         <div className="cart-unit-price">{formatPrice(price, product.currency_code)}</div>
         <div className="cart-controls">
           <div className="quantity-control" aria-label={`Quantity for ${product.name}`}>

@@ -4,11 +4,16 @@
  * has no pre-order schema, the storefront keeps today's in-stock behaviour and
  * logs a once-per-table diagnostic instead of pretending pre-order exists.
  */
-import { PRE_ORDER_PROBE_COLUMN, PRE_ORDER_PRODUCT_COLUMNS } from "@/lib/preorder-contract";
+import {
+  PRE_ORDER_PROBE_COLUMN,
+  PRE_ORDER_PRODUCT_COLUMNS,
+  type PreorderRuntime,
+} from "@/lib/preorder-contract";
 
 type ProbeResult = boolean | null;
 let probeResult: ProbeResult = null;
-let globalEnabledResult: boolean | null = null;
+let probeSchemaUnknown = false;
+let probeTypeOnly = false;
 const diagnosed = new Set<string>();
 
 function diagnoseOnce(table: string, error: { message?: string; code?: string }) {
@@ -17,207 +22,156 @@ function diagnoseOnce(table: string, error: { message?: string; code?: string })
   console.warn(
     `[pre-order] ${table} pre-order contract not available (${error.code ?? "unknown"}: ${
       error.message ?? "no detail"
-    }); storefront continues with in-stock behaviour`,
+    }); unknown schemas fail closed`,
   );
 }
 
-/** True only when products carries the pre-order contract columns. */
-export async function detectPreOrderSupport(): Promise<boolean> {
-  if (probeResult !== null) return probeResult;
+function isMissingColumn(error: { message?: string; code?: string }, column: string): boolean {
+  const message = error.message?.toLowerCase() ?? "";
+  const namesColumn = message.includes(column.toLowerCase());
+  if (!namesColumn) return false;
+  // PostgreSQL reports 42703. PostgREST can instead hide the same missing
+  // column behind PGRST204 and a schema-cache "could not find" message.
+  if (error.code === "42703") {
+    return message.includes("does not exist") || message.includes("undefined");
+  }
+  if (error.code === "PGRST204") {
+    return message.includes("could not find") || message.includes("not found") || message.includes("schema cache");
+  }
+  return message.includes("schema cache") &&
+    (message.includes("could not find") || message.includes("not found"));
+}
+
+function probeContainsColumns(data: unknown, columns: string[]): boolean {
+  if (!Array.isArray(data)) return false;
+  // An empty result still proves that PostgREST accepted every selected column.
+  if (data.length === 0) return true;
+  return data.every(
+    (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      columns.every((column) => Object.prototype.hasOwnProperty.call(row, column)),
+  );
+}
+
+function incompleteProbeResponse(): { message: string; code: string } {
+  return { message: "probe returned an incomplete product row", code: "invalid_probe_response" };
+}
+
+/**
+ * Probe the type first, then every normalized configuration column. This
+ * distinguishes an untouched legacy schema from a partial adapter schema and
+ * from an unknown permission/network failure.
+ */
+export async function detectPreOrderSupport(options?: { fresh?: boolean }): Promise<boolean> {
+  // Catalogue reads may reuse the process-lifetime probe. Checkout and payment
+  // paths opt into a fresh probe so a schema deployed after server startup cannot
+  // be mistaken for the legacy in-stock schema.
+  if (!options?.fresh && probeResult !== null) return probeResult;
   try {
     const { getSupabaseServerClient, isSupabaseConfigured } = await import("@/lib/supabase/server");
     const supabase = getSupabaseServerClient();
     if (!supabase || !isSupabaseConfigured()) {
+      // Missing public configuration is not proof of a legacy schema. Catalogue
+      // callers handle their own not-configured state; authoritative order/payment
+      // gates must fail closed instead of assuming every product is in-stock.
+      probeSchemaUnknown = true;
+      probeTypeOnly = false;
       probeResult = false;
       return probeResult;
     }
-    const { error } = await (supabase
+    const typeProbe = await (supabase
       .from("products")
       .select(PRE_ORDER_PROBE_COLUMN)
       .limit(1) as unknown as PromiseLike<{
       data: unknown;
       error: { message?: string; code?: string } | null;
     }>);
-    if (error) {
-      diagnoseOnce("products", error);
+    if (typeProbe.error) {
+      diagnoseOnce("products", typeProbe.error);
+      probeSchemaUnknown = !isMissingColumn(typeProbe.error, PRE_ORDER_PROBE_COLUMN);
+      probeTypeOnly = false;
       probeResult = false;
       return probeResult;
     }
+    if (!probeContainsColumns(typeProbe.data, [PRE_ORDER_PROBE_COLUMN])) {
+      diagnoseOnce("products", incompleteProbeResponse());
+      probeSchemaUnknown = true;
+      probeTypeOnly = false;
+      probeResult = false;
+      return probeResult;
+    }
+
+    const contractProbe = await (supabase
+      .from("products")
+      .select(PRE_ORDER_PRODUCT_COLUMNS)
+      .limit(1) as unknown as PromiseLike<{
+      data: unknown;
+      error: { message?: string; code?: string } | null;
+    }>);
+    if (contractProbe.error) {
+      diagnoseOnce("products", contractProbe.error);
+      const missingConfig = PRE_ORDER_PRODUCT_COLUMNS.split(",").some((column) =>
+        isMissingColumn(contractProbe.error!, column.trim()),
+      );
+      const typeDisappeared = isMissingColumn(contractProbe.error, PRE_ORDER_PROBE_COLUMN);
+      probeSchemaUnknown = !missingConfig || typeDisappeared;
+      // The type was known to exist. Keep it in catalogue selects so old or
+      // disabled pre-order rows are hidden instead of becoming in-stock.
+      probeTypeOnly = missingConfig && !probeSchemaUnknown;
+      probeResult = false;
+      return probeResult;
+    }
+    if (!probeContainsColumns(contractProbe.data, PRE_ORDER_PRODUCT_COLUMNS.split(",").map((column) => column.trim()))) {
+      diagnoseOnce("products", incompleteProbeResponse());
+      probeSchemaUnknown = true;
+      probeTypeOnly = false;
+      probeResult = false;
+      return probeResult;
+    }
+    probeSchemaUnknown = false;
+    probeTypeOnly = false;
     probeResult = true;
   } catch (error) {
     diagnoseOnce("products", {
       message: error instanceof Error ? error.message : "probe threw",
     });
+    probeSchemaUnknown = true;
+    probeTypeOnly = false;
     probeResult = false;
   }
   return probeResult;
 }
 
-/** Global Admin kill switch (store_settings.pre_order_enabled). Default false. */
-export async function getGlobalPreOrderEnabled(): Promise<boolean> {
-  if (globalEnabledResult !== null) return globalEnabledResult;
-  try {
-    const { getSupabaseServerClient, isSupabaseConfigured } = await import("@/lib/supabase/server");
-    const supabase = getSupabaseServerClient();
-    if (!supabase || !isSupabaseConfigured()) {
-      globalEnabledResult = false;
-      return globalEnabledResult;
-    }
-    const { data, error } = await (supabase
-      .from("store_settings")
-      .select("pre_order_enabled")
-      .eq("id", "default")
-      .maybeSingle() as unknown as PromiseLike<{
-      data: { pre_order_enabled?: boolean } | null;
-      error: { message?: string; code?: string } | null;
-    }>);
-    if (error) {
-      diagnoseOnce("store_settings", error);
-      globalEnabledResult = false;
-      return globalEnabledResult;
-    }
-    globalEnabledResult = data?.pre_order_enabled === true;
-  } catch (error) {
-    diagnoseOnce("store_settings", {
-      message: error instanceof Error ? error.message : "probe threw",
-    });
-    globalEnabledResult = false;
+/**
+ * Server-side snapshot of pre-order support for API routes / pages.
+ *
+ * Admin has no verified global pre-order purchase switch. The per-product
+ * `preorder_enabled` value is therefore the only enablement gate; do not add a
+ * read of an invented `store_settings.preorder_enabled` column here.
+ */
+export async function getPreOrderRuntime(options?: {
+  /** Bypass the process-lifetime cache for authoritative order/payment gates. */
+  fresh?: boolean;
+}): Promise<PreorderRuntime> {
+  const supported = await detectPreOrderSupport(options);
+  if (!supported) {
+    if (probeSchemaUnknown) return { supported: false, schemaUnknown: true };
+    if (probeTypeOnly) return { supported: false, typeOnly: true };
+    return { supported: false };
   }
-  return globalEnabledResult;
-}
-
-/** Server-side snapshot of pre-order support for API routes / pages. */
-export async function getPreOrderRuntime(): Promise<{ supported: boolean; globalEnabled: boolean }> {
-  const supported = await detectPreOrderSupport();
-  if (!supported) return { supported: false, globalEnabled: false };
-  return { supported: true, globalEnabled: await getGlobalPreOrderEnabled() };
+  return { supported: true };
 }
 
 /** Test hook — clears the process-lifetime cache. */
 export function __resetPreOrderSupportForTests(): void {
   probeResult = null;
-  globalEnabledResult = null;
+  probeSchemaUnknown = false;
+  probeTypeOnly = false;
   diagnosed.clear();
 }
 
 /** Column list for catalogue selects that should carry fulfilment data. */
 export function preOrderSelectColumns(): string {
   return PRE_ORDER_PRODUCT_COLUMNS;
-}
-
-/**
- * After a VERIFIED payment (only the trusted finalize paths call this), advance
- * the order's PRE_ORDER items from 'pending' to 'pre_order_confirmed'
- * ("Pre-Order Confirmed - Waiting for Supplier Order"). Idempotent: only rows
- * still at 'pending' move, and only with a server-built history entry. No-op on
- * the legacy schema; never throws into payment confirmation.
- */
-export async function markPreOrderItemsConfirmed(
-  admin: { from: (table: string) => never } | unknown,
-  orderId: string,
-): Promise<void> {
-  if (!orderId) return;
-  if (!(await detectPreOrderSupport())) return;
-  const client = admin as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (
-          column: string,
-          value: string,
-        ) => {
-          eq: (
-            column: string,
-            value: string,
-          ) => {
-            eq: (
-              column: string,
-              value: string,
-            ) => PromiseLike<{
-              data: unknown;
-              error: unknown;
-            }>;
-          };
-        };
-      };
-      update: (values: Record<string, unknown>) => {
-        eq: (
-          column: string,
-          value: string,
-        ) => {
-          eq: (column: string, value: string) => PromiseLike<{ error: unknown }>;
-        };
-      };
-    };
-  };
-  try {
-    const { data: rows, error } = await client
-      .from("order_items")
-      .select("id,fulfilment_history")
-      .eq("order_id", orderId)
-      .eq("fulfilment_type", "PRE_ORDER")
-      .eq("fulfilment_status", "pending");
-    if (error || !Array.isArray(rows)) return;
-    const at = new Date().toISOString();
-    for (const row of rows as Array<{ id: string; fulfilment_history: unknown }>) {
-      const history = Array.isArray(row.fulfilment_history) ? row.fulfilment_history : [];
-      await client
-        .from("order_items")
-        .update({
-          fulfilment_status: "pre_order_confirmed",
-          fulfilment_history: [...history, { status: "pre_order_confirmed", at }],
-        })
-        .eq("id", String(row.id))
-        .eq("fulfilment_status", "pending");
-    }
-  } catch (error) {
-    console.warn(
-      `[pre-order] could not advance items for order ${orderId}: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
-    );
-  }
-}
-
-/**
- * Same transition, resolved by Paystack payment reference. This is what the
- * trusted payment paths (server verify, Paystack webhook, POD balance settle)
- * call right after finalize_paid_paystack_order succeeds.
- */
-export async function markPreOrderItemsConfirmedByReference(
-  admin: unknown,
-  paymentReference: string,
-): Promise<void> {
-  if (!paymentReference || !(await detectPreOrderSupport())) return;
-  const client = admin as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (
-          column: string,
-          value: string,
-        ) => {
-          maybeSingle: () => PromiseLike<{
-            data: { id?: string } | null;
-            error: unknown;
-          }>;
-        };
-      };
-    };
-  };
-  try {
-    const { data: orderRow } = await client
-      .from("orders")
-      .select("id")
-      .eq("payment_reference", paymentReference)
-      .maybeSingle();
-    const orderId = orderRow?.id;
-    if (typeof orderId === "string" && orderId) {
-      await markPreOrderItemsConfirmed(admin, orderId);
-    }
-  } catch (error) {
-    console.warn(
-      `[pre-order] could not resolve order for reference: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
-    );
-  }
 }
