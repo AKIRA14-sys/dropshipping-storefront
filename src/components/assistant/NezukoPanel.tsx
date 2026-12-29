@@ -426,8 +426,13 @@ export function NezukoPanel({
       setError("That item just changed. Please open the product page.");
       return;
     }
-    const variant = product.variants.length ? product.variants[0] : null;
-    const added = await addItem(product, 1, variant);
+    // A chat card is not a variant picker. Never auto-select the first option;
+    // pre-orders may bypass physical stock, never the required variant choice.
+    if (product.variants.length > 0) {
+      setError("Please choose the options on the product page before adding this item.");
+      return;
+    }
+    const added = await addItem(product, 1, null);
     setAddedSlug(added ? card.slug : "");
     if (!added) setError("That item could not be added. Please open the product page.");
   }

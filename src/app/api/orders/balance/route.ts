@@ -9,7 +9,9 @@ import {
 } from "@/lib/paystack";
 import { getStoreSettings } from "@/lib/store-settings-server";
 import { getSiteUrl, hasConfiguredSiteUrl } from "@/lib/supabase/client";
-import { markPreOrderItemsConfirmedByReference } from "@/lib/preorder-support";
+import { getPreOrderRuntime } from "@/lib/preorder-support";
+import { isPreOrderSchemaIncomplete } from "@/lib/preorder-contract";
+import { recordVerifiedPaystackPayment } from "@/lib/preorder-payment";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -231,11 +233,50 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Order not found." }, { status: 404, headers: noStoreHeaders });
   }
 
-  if (orderRow.payment_status === "paid" || Number(orderRow.balance_due_ngn) <= 0) {
-    return NextResponse.json(
-      { status: "paid", trackingCode: orderRow.tracking_code },
-      { headers: noStoreHeaders },
-    );
+  const balanceDueNgn = Number(orderRow.balance_due_ngn);
+  const isSettled =
+    balanceDueNgn <= 0 &&
+    (orderRow.payment_status === "paid" || orderRow.payment_status === "commitment_paid");
+  if (isSettled) {
+    // If finalization succeeded but the ledger write failed, retry only that
+    // idempotent write after re-verifying the active balance reference.
+    if (orderRow.balance_payment_reference !== reference) {
+      return NextResponse.json(
+        { status: "paid", trackingCode: orderRow.tracking_code },
+        { headers: noStoreHeaders },
+      );
+    }
+    try {
+      const preorderRuntime = await getPreOrderRuntime({ fresh: true });
+      if (isPreOrderSchemaIncomplete(preorderRuntime)) {
+        throw new Error("Pre-order schema could not be verified");
+      }
+      if (!preorderRuntime.supported) {
+        return NextResponse.json(
+          { status: "paid", trackingCode: orderRow.tracking_code },
+          { headers: noStoreHeaders },
+        );
+      }
+      const verified = await verifyPaystackTransaction(reference);
+      if (verified.status !== "success") {
+        throw new Error("Paid balance could not be re-verified");
+      }
+      await recordVerifiedPaystackPayment(admin, {
+        orderId: String(orderRow.id),
+        paymentReference: reference,
+        amountKobo: verified.amountKobo,
+        currency: verified.currency,
+      });
+      return NextResponse.json(
+        { status: "paid", trackingCode: orderRow.tracking_code },
+        { headers: noStoreHeaders },
+      );
+    } catch {
+      return NextResponse.json(
+        { error: "Could not verify balance payment with Paystack yet." },
+        { status: 502, headers: noStoreHeaders },
+      );
+    }
   }
 
   if (orderRow.balance_payment_reference !== reference) {
@@ -248,21 +289,33 @@ export async function PUT(request: Request) {
   try {
     const verified = await verifyPaystackTransaction(reference);
     if (verified.status === "success") {
-      const { error: finalizeError } = await admin.rpc("finalize_paid_paystack_order", {
+      const { data: finalized, error: finalizeError } = await admin.rpc("finalize_paid_paystack_order", {
         p_payment_reference: reference,
         p_amount_kobo: verified.amountKobo,
         p_currency: verified.currency,
       });
 
-      if (finalizeError) {
+      if (finalizeError || !finalized) {
         return NextResponse.json(
           { error: "Could not finalize balance payment." },
           { status: 409, headers: noStoreHeaders },
         );
       }
 
-      // Verified payment only (Part 2.5): advance pre-order items if any.
-      await markPreOrderItemsConfirmedByReference(admin, reference);
+      // A final balance payment is verified just like the initial payment. The
+      // SQL ledger function checks full settlement before confirming snapshots.
+      const preorderRuntime = await getPreOrderRuntime({ fresh: true });
+      if (isPreOrderSchemaIncomplete(preorderRuntime)) {
+        throw new Error("Pre-order schema could not be verified");
+      }
+      if (preorderRuntime.supported) {
+        await recordVerifiedPaystackPayment(admin, {
+          orderId: String(orderRow.id),
+          paymentReference: reference,
+          amountKobo: verified.amountKobo,
+          currency: verified.currency,
+        });
+      }
 
       return NextResponse.json(
         { status: "paid", trackingCode: orderRow.tracking_code },

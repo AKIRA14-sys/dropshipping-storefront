@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { lineAvailableStock, materializeCartLines } from "@/lib/cart-utils";
 import type { Product } from "@/types/product";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
-const preOrderFulfilment: ProductFulfilment = {
-  type: "PRE_ORDER",
-  preOrder: { enabled: true, estimateMinDays: 14, estimateMaxDays: 25, message: "" },
+const preOrderFulfilment: PreorderInfo = {
+  fulfilmentType: "pre_order",
+  preorderEnabled: true,
+  minDeliveryDays: 14,
+  maxDeliveryDays: 25,
+  preorderMessage: "",
 };
 
 function product(overrides: Partial<Product> = {}): Product {
@@ -43,7 +46,7 @@ const row = {
   quantity: 2,
 };
 
-describe("mixed-cart fulfilment handling (Part 2.3)", () => {
+describe("mixed-cart fulfilment handling", () => {
   it("keeps a valid pre-order line even when physical stock is zero", () => {
     const result = materializeCartLines(
       [row],
@@ -62,13 +65,32 @@ describe("mixed-cart fulfilment handling (Part 2.3)", () => {
     expect(result.lines[0]?.quantity).toBe(20);
   });
 
-  it("removes blocked pre-order lines (unpublished/disabled products cannot be bought)", () => {
+  it("removes disabled or invalid pre-order lines after a fresh fetch", () => {
     const result = materializeCartLines(
       [row],
-      [product({ fulfilment: preOrderFulfilment, preOrderBlocked: true, stock_quantity: 0 })],
+      [
+        product({
+          fulfilment: { ...preOrderFulfilment, preorderEnabled: false },
+          stock_quantity: 0,
+        }),
+      ],
     );
     expect(result.lines).toHaveLength(0);
     expect(result.removedCount).toBe(1);
+  });
+
+  it("removes pre-order lines with invalid estimates after a fresh fetch", () => {
+    for (const fulfilment of [
+      { ...preOrderFulfilment, minDeliveryDays: null },
+      { ...preOrderFulfilment, minDeliveryDays: 30, maxDeliveryDays: 10 },
+    ]) {
+      const result = materializeCartLines(
+        [row],
+        [product({ fulfilment, stock_quantity: 0 })],
+      );
+      expect(result.lines).toHaveLength(0);
+      expect(result.removedCount).toBe(1);
+    }
   });
 
   it("keeps legacy stock semantics for in-stock products", () => {
@@ -84,5 +106,17 @@ describe("mixed-cart fulfilment handling (Part 2.3)", () => {
     ).lines;
     expect(line).toBeDefined();
     expect(lineAvailableStock(line!)).toBe(20);
+  });
+
+  it("preserves pre-order state through a mixed-cart materialization", () => {
+    const other = product({ id: "33333333-3333-4333-8333-333333333333", stock_quantity: 4 });
+    const result = materializeCartLines(
+      [row, { ...row, productId: other.id, quantity: 1 }],
+      [product({ fulfilment: preOrderFulfilment, stock_quantity: 0 }), other],
+    );
+    expect(result.lines).toHaveLength(2);
+    expect(result.lines.find((line) => line.product.id === row.productId)?.product.fulfilment).toEqual(
+      preOrderFulfilment,
+    );
   });
 });

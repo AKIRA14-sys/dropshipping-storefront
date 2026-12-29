@@ -1,5 +1,8 @@
 import { kebabCaseCategorySlug } from "@/data/categories";
-import { isPreOrderPurchasable, readFulfilmentFromRow } from "@/lib/preorder-contract";
+import {
+  isInvalidPreorderRow,
+  readPreorderInfoFromRow,
+} from "@/lib/preorder-contract";
 import type {
   Product,
   ProductAttributes,
@@ -83,7 +86,7 @@ interface RawProductVariantRow {
 
 export function mapProduct(
   row: Record<string, unknown>,
-  opts?: { variantsUnverified?: boolean; preOrderGlobalEnabled?: boolean },
+  opts?: { variantsUnverified?: boolean },
 ): Product | null {
   // Queries already enforce active = true. Keep a second boundary check so a
   // malformed/fallback response can never turn an explicitly inactive row into
@@ -230,7 +233,10 @@ export function mapProduct(
     ? row.search_terms.filter((term): term is string => typeof term === "string")
     : [];
 
-  const fulfilment = readFulfilmentFromRow(row);
+  const fulfilment = readPreorderInfoFromRow(row);
+  if (isInvalidPreorderRow(row)) {
+    return hideProduct(row, "pre-order configuration is invalid");
+  }
 
   return {
     id: String(row.id),
@@ -256,11 +262,8 @@ export function mapProduct(
     variants,
     variant_options: variantOptions,
     ...(opts?.variantsUnverified ? { variantsUnverified: true } : {}),
-    // Fulfilment contract (preorder-contract.ts): missing fields ⇒ legacy in-stock.
+    // The mapper is the only place raw fulfilment rows become Product data.
     fulfilment,
-    ...(fulfilment.type === "PRE_ORDER"
-      ? { preOrderBlocked: !isPreOrderPurchasable(fulfilment, opts?.preOrderGlobalEnabled ?? true) }
-      : {}),
     attributes: rawAttributes,
     search_terms: rawSearchTerms,
     featured: row.featured === true,

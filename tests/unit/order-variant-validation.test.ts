@@ -5,11 +5,15 @@ import { validateOrderLines } from "@/lib/order-variant-validation";
  * Minimal fake of the Supabase admin client. It supports exactly the one query
  * shape validateOrderLines issues: .from("products").select(...).in(...).
  */
-function fakeAdmin(rows: Record<string, unknown>[], options: { error?: boolean } = {}) {
+function fakeAdmin(
+  rows: Record<string, unknown>[],
+  options: { error?: boolean; onSelect?: (select: string) => void } = {},
+) {
   return {
     from() {
       return {
-        select() {
+        select(select: string) {
+          options.onSelect?.(select);
           return {
             in: async (_column: string, ids: string[]) => {
               if (options.error) return { data: null, error: { message: "boom" } };
@@ -214,5 +218,137 @@ describe("server-side order variant validation", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.failure.error).toMatch(/try again/i);
+  });
+
+  describe("fresh fulfilment contract", () => {
+    const runtime = { supported: true };
+    const preOrderRow = {
+      ...PLAIN_ROW,
+      stock_quantity: 0,
+      fulfilment_type: "pre_order",
+      preorder_enabled: true,
+      preorder_delivery_min_days: 14,
+      preorder_delivery_max_days: 25,
+      preorder_message: "",
+    };
+
+    it("keeps ordinary legacy in-stock validation on the base select", async () => {
+      let select = "";
+      const result = await validateOrderLines(
+        fakeAdmin([PLAIN_ROW], { onSelect: (value) => (select = value) }),
+        [{ product_id: "p2", variant_id: null, quantity: 1 }],
+      );
+      expect(result.ok).toBe(true);
+      expect(select).not.toContain("fulfilment_type");
+      expect(select).not.toContain("preorder_enabled");
+    });
+
+    it("fails closed without querying on a partial type-only schema", async () => {
+      let queried = false;
+      const result = await validateOrderLines(
+        fakeAdmin(
+          [{ ...PLAIN_ROW, fulfilment_type: "pre_order" }],
+          { onSelect: () => (queried = true) },
+        ),
+        [{ product_id: "p2", variant_id: null, quantity: 1 }],
+        { preOrderRuntime: { supported: false, typeOnly: true } },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("product_unavailable");
+      expect(queried).toBe(false);
+    });
+
+    it("fails closed without querying when the schema state is unknown", async () => {
+      let queried = false;
+      const result = await validateOrderLines(
+        fakeAdmin([PLAIN_ROW], { onSelect: () => (queried = true) }),
+        [{ product_id: "p2", variant_id: null, quantity: 1 }],
+        { preOrderRuntime: { supported: false, schemaUnknown: true } },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("product_unavailable");
+      expect(queried).toBe(false);
+    });
+
+    it("does not let the pre-order stock exemption bypass the 20-unit cap", async () => {
+      const result = await validateOrderLines(
+        fakeAdmin([preOrderRow]),
+        [{ product_id: "p2", variant_id: null, quantity: 21 }],
+        { preOrderRuntime: runtime },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("invalid_quantity");
+    });
+
+    it("allows a valid zero-stock pre-order to bypass physical stock only", async () => {
+      const result = await validateOrderLines(
+        fakeAdmin([preOrderRow]),
+        [{ product_id: "p2", variant_id: null, quantity: 2 }],
+        { preOrderRuntime: runtime },
+      );
+      expect(result.ok).toBe(true);
+    });
+
+    it("rejects a partial successful contract response instead of treating it as in-stock", async () => {
+      const result = await validateOrderLines(
+        fakeAdmin([{ ...PLAIN_ROW, fulfilment_type: "in_stock" }]),
+        [{ product_id: "p2", variant_id: null, quantity: 1 }],
+        { preOrderRuntime: runtime },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("product_unavailable");
+    });
+
+    it("rejects uppercase legacy product types instead of treating them as in-stock", async () => {
+      const result = await validateOrderLines(
+        fakeAdmin([{ ...preOrderRow, fulfilment_type: "PRE_ORDER" }]),
+        [{ product_id: "p2", variant_id: null, quantity: 1 }],
+        { preOrderRuntime: runtime },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("pre_order_unavailable");
+    });
+
+    it("rejects disabled and invalid pre-order configuration", async () => {
+      for (const row of [
+        { ...preOrderRow, preorder_enabled: false },
+        { ...preOrderRow, preorder_delivery_min_days: 30, preorder_delivery_max_days: 10 },
+        { ...preOrderRow, preorder_delivery_min_days: null, preorder_delivery_max_days: null },
+      ]) {
+        const result = await validateOrderLines(
+          fakeAdmin([row]),
+          [{ product_id: "p2", variant_id: null, quantity: 1 }],
+          { preOrderRuntime: runtime },
+        );
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.failure.code).toBe("pre_order_unavailable");
+      }
+    });
+
+    it("still applies physical stock checks to an ordinary in-stock row", async () => {
+      const result = await validateOrderLines(
+        fakeAdmin([
+          {
+            ...PLAIN_ROW,
+            fulfilment_type: "in_stock",
+            preorder_enabled: false,
+            preorder_delivery_min_days: null,
+            preorder_delivery_max_days: null,
+            preorder_message: null,
+          },
+        ]),
+        [{ product_id: "p2", variant_id: null, quantity: 5 }],
+        { preOrderRuntime: runtime },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.code).toBe("insufficient_stock");
+    });
   });
 });

@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildProductContext, suggestedQuestionsFor } from "@/lib/ai-product-context";
 import type { Product, ProductVariant } from "@/types/product";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
-const preOrderFulfilment: ProductFulfilment = {
-  type: "PRE_ORDER",
-  preOrder: {
-    enabled: true,
-    estimateMinDays: 14,
-    estimateMaxDays: 25,
-    message: "Ordered from our overseas supplier after successful payment.",
-  },
+const preOrderFulfilment: PreorderInfo = {
+  fulfilmentType: "pre_order",
+  preorderEnabled: true,
+  minDeliveryDays: 14,
+  maxDeliveryDays: 25,
+  preorderMessage: "Ordered from our overseas supplier after successful payment.",
 };
 
 function product(overrides: Partial<Product> = {}): Product {

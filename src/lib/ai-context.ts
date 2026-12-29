@@ -7,7 +7,12 @@ import {
   naira,
   SAFE_PRICE_FALLBACK,
 } from "@/lib/ai-assistant";
-import { productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
+import {
+  productCanPreorder,
+  productDisplayPrice,
+  productHasStock,
+  productIsPreorder,
+} from "@/lib/catalog-helpers";
 import { matchShippingZone } from "@/lib/shipping";
 import type { Product } from "@/types/product";
 import type { ShippingZone } from "@/types/shipping";
@@ -104,6 +109,19 @@ export function searchProducts(products: Product[], query: string, limit = 4): P
     .map((entry) => entry.product);
 }
 
+function catalogueFulfilmentFact(product: Product): string {
+  if (productIsPreorder(product)) {
+    if (!productCanPreorder(product)) return " — Pre-Order unavailable";
+    const info = product.fulfilment;
+    const estimate =
+      info?.minDeliveryDays != null && info.maxDeliveryDays != null
+        ? `, estimated delivery ${info.minDeliveryDays}–${info.maxDeliveryDays} days (estimate, not guaranteed)`
+        : "";
+    return ` — Pre-Order from overseas${estimate}`;
+  }
+  return productHasStock(product) ? " — in stock" : " — out of stock";
+}
+
 function deliveryLine(context: AssistantContext, stateRegion: string): string {
   const zone = matchShippingZone(context.zones, stateRegion);
   if (!zone) return "Delivery fee depends on your state — Akira will confirm it on WhatsApp.";
@@ -175,7 +193,7 @@ export function buildSystemPrompt(context: AssistantContext, cardSlugs: Set<stri
     .slice(0, MAX_PRODUCTS_IN_PROMPT)
     .map((product) => {
       const price = productDisplayPrice(product);
-      return `- ${product.name} (${product.slug}) — ${naira(price)} — ${product.category_name}${productHasStock(product) ? "" : " — out of stock"}`;
+      return `- ${product.name} (${product.slug}) — ${naira(price)} — ${product.category_name}${catalogueFulfilmentFact(product)}`;
     });
   if (catalogue.length) parts.push(`CURRENT CATALOGUE MATCHES:\n${catalogue.join("\n")}`);
 

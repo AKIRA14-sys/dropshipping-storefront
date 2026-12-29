@@ -9,7 +9,12 @@
  * the real NEXTVO product database content.
  */
 import type { Product } from "@/types/product";
-import { productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
+import {
+  productCanPreorder,
+  productDisplayPrice,
+  productHasStock,
+  productIsPreorder,
+} from "@/lib/catalog-helpers";
 
 export interface CatalogSearchFilters {
   /** Category or subcategory slug. */
@@ -101,7 +106,7 @@ function matchesFilters(product: Product, filters: CatalogSearchFilters | undefi
   }
   if (filters.inStock === true && !productHasStock(product)) return false;
   if (filters.inStock === false && productHasStock(product)) return false;
-  const isPreOrder = product.fulfilment?.type === "PRE_ORDER";
+  const isPreOrder = productIsPreorder(product);
   if (filters.preOrder === true && !isPreOrder) return false;
   if (filters.preOrder === false && isPreOrder) return false;
   if (filters.colours?.length) {
@@ -168,7 +173,7 @@ export function searchCatalog(products: Product[], request: CatalogSearchRequest
   const scored: CatalogSearchHit[] = [];
   for (const product of products) {
     // Blocked pre-order configurations are never recommendable.
-    if (product.preOrderBlocked) continue;
+    if (productIsPreorder(product) && !productCanPreorder(product)) continue;
     if (excluded.has(product.id)) continue;
     if (!matchesFilters(product, request.filters)) continue;
     const { score, matchedTerms } = terms.length

@@ -1,11 +1,10 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ProductCard } from "@/components/products/ProductCard";
 import { AddToCartButton } from "@/components/products/AddToCartButton";
 import type { Product, ProductVariant } from "@/types/product";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
-import { PRE_ORDER_FALLBACK_MESSAGE } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
+import { PRE_ORDER_FALLBACK_MESSAGE, PRE_ORDER_PRODUCT_PAGE_COPY } from "@/lib/preorder-contract";
 
 const cartMock = vi.hoisted(() => ({
   addItem: vi.fn(),
@@ -23,14 +22,12 @@ vi.mock("@/components/products/WishlistButton", () => ({ WishlistButton: () => n
 vi.mock("@/components/products/QuickViewModal", () => ({ QuickViewButton: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-const preOrderFulfilment: ProductFulfilment = {
-  type: "PRE_ORDER",
-  preOrder: {
-    enabled: true,
-    estimateMinDays: 14,
-    estimateMaxDays: 25,
-    message: "Ordered from our overseas supplier after successful payment.",
-  },
+const preOrderFulfilment: PreorderInfo = {
+  fulfilmentType: "pre_order",
+  preorderEnabled: true,
+  minDeliveryDays: 14,
+  maxDeliveryDays: 25,
+  preorderMessage: "Ordered from our overseas supplier after successful payment.",
 };
 
 function createProduct(overrides: Partial<Product> = {}): Product {
@@ -77,16 +74,22 @@ beforeEach(() => {
   cartMock.verification = "verified";
 });
 
-describe("pre-order product display (Part 2.1)", () => {
-  it("shows a PRE-ORDER badge instead of an out-of-stock badge", () => {
+describe("pre-order product display", () => {
+  it("shows a PRE-ORDER badge and disclosure instead of an out-of-stock badge", () => {
     render(<ProductCard product={createProduct({ fulfilment: preOrderFulfilment, stock_quantity: 0 })} />);
     expect(screen.getByText("PRE-ORDER")).not.toBeNull();
+    expect(screen.getByText(/Ships from overseas/)).not.toBeNull();
+    expect(screen.getByText(/Estimated delivery: 14–25 days/)).not.toBeNull();
     expect(screen.queryByText("Out of stock")).toBeNull();
   });
 
-  it("does not advertise pre-order when the configuration is blocked", () => {
+  it("does not advertise a blocked pre-order as purchasable", () => {
     render(
-      <ProductCard product={createProduct({ fulfilment: preOrderFulfilment, preOrderBlocked: true })} />,
+      <ProductCard
+        product={createProduct({
+          fulfilment: { ...preOrderFulfilment, preorderEnabled: false },
+        })}
+      />,
     );
     expect(screen.queryByText("PRE-ORDER")).toBeNull();
   });
@@ -94,19 +97,17 @@ describe("pre-order product display (Part 2.1)", () => {
   it("keeps the in-stock presentation for regular products", () => {
     render(<ProductCard product={createProduct({ stock_quantity: 0 })} />);
     expect(screen.queryByText("PRE-ORDER")).toBeNull();
-    // Stock badge (image corner) + disabled out-of-stock control on the card
     expect(screen.getAllByText("Out of stock").length).toBeGreaterThanOrEqual(1);
   });
 });
 
-describe("pre-order purchase controls (Part 2.2)", () => {
-  it("offers Pre-Order Now even when physical stock is zero", async () => {
+describe("pre-order purchase controls", () => {
+  it("automatically labels an enabled purchase button Pre-Order Now at zero stock", async () => {
     cartMock.addItem.mockResolvedValue(true);
     render(
       <AddToCartButton
         product={createProduct({ fulfilment: preOrderFulfilment, stock_quantity: 0 })}
         selectedVariant={{ ...variant, stock_quantity: 0 }}
-        actionLabel="Pre-Order Now"
       />,
     );
     const control = screen.getByRole("button", { name: /pre-order now/i });
@@ -123,10 +124,8 @@ describe("pre-order purchase controls (Part 2.2)", () => {
           stock_quantity: 0,
           variants: [variant],
         })}
-        actionLabel="Pre-Order Now"
       />,
     );
-    // Required selection preserved: no add control without a chosen option
     expect(screen.queryByRole("button", { name: /pre-order now/i })).toBeNull();
     expect(screen.getByRole("link", { name: /choose options/i })).not.toBeNull();
     expect(cartMock.addItem).not.toHaveBeenCalled();
@@ -136,12 +135,10 @@ describe("pre-order purchase controls (Part 2.2)", () => {
     render(
       <AddToCartButton
         product={createProduct({
-          fulfilment: preOrderFulfilment,
-          preOrderBlocked: true,
+          fulfilment: { ...preOrderFulfilment, preorderEnabled: false },
           variants: [variant],
         })}
         selectedVariant={variant}
-        actionLabel="Pre-Order Now"
       />,
     );
     const control = screen.getByRole("button", { name: /pre-order is not available/i });
@@ -151,8 +148,8 @@ describe("pre-order purchase controls (Part 2.2)", () => {
   });
 });
 
-describe("pre-order PDP experience (Part 2.2b)", () => {
-  it("shows the pre-order banner, dynamic date range, message and Pre-Order Now action", async () => {
+describe("pre-order PDP experience", () => {
+  it("shows configured estimates, disclosures, message, and Pre-Order Now action", async () => {
     const { ProductPurchasePanel } = await import("@/components/products/ProductPurchasePanel");
     render(
       <ProductPurchasePanel product={createProduct({ fulfilment: preOrderFulfilment, stock_quantity: 0 })} />,
@@ -160,14 +157,18 @@ describe("pre-order PDP experience (Part 2.2b)", () => {
     expect(screen.getByText("PRE-ORDER")).not.toBeNull();
     expect(screen.getByText("Ships from Overseas")).not.toBeNull();
     expect(screen.getByText("Available for Pre-Order")).not.toBeNull();
-    expect(screen.getByText(/Delivery Estimate: 14–25 Days/)).not.toBeNull();
-    // Dynamic range computed from purchase date + product config, labelled as an estimate
+    expect(screen.getByText("Estimated delivery: 14–25 days.")).not.toBeNull();
     expect(screen.getByText(/Estimated delivery: \d{1,2} \w+ – \d{1,2} \w+/)).not.toBeNull();
     expect(screen.getByText(/\(estimate, not a guaranteed date\)/)).not.toBeNull();
-    // Admin-configured message (or the standard fallback)
-    expect(screen.getByText("Ordered from our overseas supplier after successful payment.")).not.toBeNull();
+    expect(screen.getByText(preOrderFulfilment.preorderMessage)).not.toBeNull();
+    expect(screen.getByText(/Overseas shipping is included in the displayed product price/)).not.toBeNull();
+    expect(screen.getByText(/local delivery fee is payable separately/)).not.toBeNull();
+    expect(screen.getByText(/Payment is required to place a pre-order/)).not.toBeNull();
+    expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.sourcing)).not.toBeNull();
+    expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.shipping)).not.toBeNull();
+    expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.localDelivery)).not.toBeNull();
+    expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.market)).not.toBeNull();
     expect(screen.getByRole("button", { name: /pre-order now/i })).not.toBeNull();
-    // Never advertised as locally in stock
     expect(screen.queryByText(/in stock/i)).toBeNull();
   });
 
@@ -176,15 +177,13 @@ describe("pre-order PDP experience (Part 2.2b)", () => {
     render(
       <ProductPurchasePanel
         product={createProduct({
-          fulfilment: {
-            type: "PRE_ORDER",
-            preOrder: { enabled: true, estimateMinDays: 10, estimateMaxDays: 20, message: "" },
-          },
+          fulfilment: { ...preOrderFulfilment, minDeliveryDays: 10, maxDeliveryDays: 20, preorderMessage: "" },
           stock_quantity: 0,
         })}
       />,
     );
     expect(screen.getByText(PRE_ORDER_FALLBACK_MESSAGE)).not.toBeNull();
+    expect(screen.getByText("Estimated delivery: 10–20 days.")).not.toBeNull();
   });
 
   it("blocks the purchase panel when pre-order configuration is unavailable", async () => {
@@ -192,20 +191,19 @@ describe("pre-order PDP experience (Part 2.2b)", () => {
     render(
       <ProductPurchasePanel
         product={createProduct({
-          fulfilment: preOrderFulfilment,
-          preOrderBlocked: true,
+          fulfilment: { ...preOrderFulfilment, preorderEnabled: false },
           stock_quantity: 0,
         })}
       />,
     );
     expect(screen.queryByText(/ships from overseas/i)).toBeNull();
-    expect(screen.getByText(/pre-order is currently unavailable/i)).not.toBeNull();
+    expect(screen.getAllByText(/pre-order is currently unavailable/i).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /pre-order now/i })).toBeNull();
     expect(cartMock.addItem).not.toHaveBeenCalled();
   });
 });
 
-describe("mixed-cart fulfilment display (Part 2.3)", () => {
+describe("mixed-cart fulfilment display", () => {
   function makeLine(overrides: Partial<Product> = {}, quantity = 1) {
     const product = createProduct(overrides);
     return {
@@ -233,9 +231,7 @@ describe("mixed-cart fulfilment display (Part 2.3)", () => {
 
   it("keeps in-stock lines free of pre-order labels", async () => {
     const { CartItem } = await import("@/components/cart/CartItem");
-    render(
-      <CartItem line={makeLine({ stock_quantity: 5 })} onChangeQuantity={() => {}} onRemove={() => {}} />,
-    );
+    render(<CartItem line={makeLine({ stock_quantity: 5 })} onChangeQuantity={() => {}} onRemove={() => {}} />);
     expect(screen.queryByText(/pre-order/i)).toBeNull();
     expect(screen.queryByText(/ships from overseas/i)).toBeNull();
   });

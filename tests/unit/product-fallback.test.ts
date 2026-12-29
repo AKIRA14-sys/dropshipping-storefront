@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PRE_ORDER_PRODUCT_COLUMNS } from "@/lib/preorder-contract";
 
 /**
  * Phase 8 / regression 16: catalog selects must degrade gracefully when variant
@@ -10,11 +11,19 @@ const supabaseMock = vi.hoisted(() => {
     data: unknown;
     error: { message?: string; code?: string } | null;
   }
+  const completeProbeRow = {
+    fulfilment_type: "in_stock",
+    preorder_enabled: false,
+    preorder_delivery_min_days: null,
+    preorder_delivery_max_days: null,
+    preorder_message: "",
+  };
   const state: {
     queue: MockResponse[];
     fallback: MockResponse;
     selects: string[];
     probeResponse: MockResponse;
+    contractProbeResponse: MockResponse;
     globalResponse: MockResponse;
   } = {
     queue: [],
@@ -26,7 +35,8 @@ const supabaseMock = vi.hoisted(() => {
       data: null,
       error: { message: 'column "fulfilment_type" does not exist', code: "42703" },
     },
-    globalResponse: { data: { pre_order_enabled: false }, error: null },
+    contractProbeResponse: { data: [completeProbeRow], error: null },
+    globalResponse: { data: { preorder_enabled: false }, error: null },
   };
   function chainable() {
     let pendingProbe: MockResponse | null = null;
@@ -45,7 +55,8 @@ const supabaseMock = vi.hoisted(() => {
         if (prop === "select") {
           return (arg: string) => {
             if (String(arg) === "fulfilment_type") pendingProbe = state.probeResponse;
-            else if (String(arg) === "pre_order_enabled") pendingProbe = state.globalResponse;
+            else if (String(arg) === PRE_ORDER_PRODUCT_COLUMNS) pendingProbe = state.contractProbeResponse;
+            else if (String(arg) === "preorder_enabled") pendingProbe = state.globalResponse;
             else state.selects.push(String(arg));
             return chain;
           };
@@ -60,6 +71,7 @@ const supabaseMock = vi.hoisted(() => {
   }
   return {
     state,
+    completeProbeRow,
     makeClient: () => ({
       from: () => chainable(),
       rpc: () => chainable(),
@@ -76,6 +88,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   supabaseMock.state.queue = [];
   supabaseMock.state.selects = [];
+  supabaseMock.state.probeResponse = {
+    data: null,
+    error: { message: 'column "fulfilment_type" does not exist', code: "42703" },
+  };
+  supabaseMock.state.contractProbeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+  supabaseMock.state.globalResponse = { data: { preorder_enabled: false }, error: null };
 });
 
 function freshProducts() {
@@ -198,6 +216,170 @@ describe("catalog select fallback ladder", () => {
     // one honest failure, no misleading empty state
     expect(supabaseMock.state.selects).toHaveLength(1);
   });
+  it("preserves normalized fulfilment data on a fresh catalogue fetch", async () => {
+    supabaseMock.state.probeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.contractProbeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.globalResponse = { data: { preorder_enabled: true }, error: null };
+    supabaseMock.state.queue = [
+      {
+        data: [
+          variantRow({
+            stock_quantity: 0,
+            fulfilment_type: "pre_order",
+            preorder_enabled: true,
+            preorder_delivery_min_days: 14,
+            preorder_delivery_max_days: 25,
+            preorder_message: "Ordered from our overseas supplier.",
+          }),
+        ],
+        error: null,
+      },
+    ];
+    const { getCatalog } = await freshProducts();
+    const result = await getCatalog();
+    expect(result.state).toBe("ready");
+    expect(result.products[0]?.fulfilment).toEqual({
+      fulfilmentType: "pre_order",
+      preorderEnabled: true,
+      minDeliveryDays: 14,
+      maxDeliveryDays: 25,
+      preorderMessage: "Ordered from our overseas supplier.",
+    });
+    expect(result.products[0]?.stock_quantity).toBe(0);
+  });
+
+  it("re-reads the per-product switch and keeps a paused pre-order identifiable", async () => {
+    supabaseMock.state.probeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.contractProbeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    const preOrder = variantRow({
+      id: "preorder",
+      slug: "preorder-camera",
+      stock_quantity: 0,
+      fulfilment_type: "pre_order",
+      preorder_enabled: true,
+      preorder_delivery_min_days: 14,
+      preorder_delivery_max_days: 25,
+      preorder_message: "",
+    });
+    const regular = variantRow({
+      id: "regular",
+      slug: "regular-camera",
+      fulfilment_type: "in_stock",
+      preorder_enabled: false,
+      preorder_delivery_min_days: null,
+      preorder_delivery_max_days: null,
+      preorder_message: "",
+    });
+    supabaseMock.state.queue = [{ data: [preOrder, regular], error: null }];
+    const { getProductsByIds } = await freshProducts();
+    const enabled = await getProductsByIds(["preorder", "regular"]);
+    expect(enabled?.map((product) => product.id).sort()).toEqual(["preorder", "regular"]);
+
+    supabaseMock.state.queue = [
+      { data: [{ ...preOrder, preorder_enabled: false }, regular], error: null },
+    ];
+    const paused = await getProductsByIds(["preorder", "regular"]);
+    expect(paused?.map((product) => product.id).sort()).toEqual(["preorder", "regular"]);
+    expect(paused?.find((product) => product.id === "preorder")?.fulfilment?.preorderEnabled).toBe(false);
+  });
+
+  it("falls back to the base select after a PostgREST schema-cache miss", async () => {
+    supabaseMock.state.probeResponse = {
+      data: null,
+      error: {
+        message: "Could not find the 'fulfilment_type' column of 'products' in the schema cache",
+        code: "PGRST204",
+      },
+    };
+    supabaseMock.state.queue = [{ data: [variantRow()], error: null }];
+    const { getCatalog } = await freshProducts();
+    const result = await getCatalog();
+    expect(result.state).toBe("ready");
+    expect(result.products.map((product) => product.id)).toEqual(["p-1"]);
+    expect(supabaseMock.state.selects.at(-1)).not.toContain("fulfilment_type");
+  });
+
+  it("uses type-only fallback without selling a pre-order as in-stock", async () => {
+    supabaseMock.state.probeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.contractProbeResponse = {
+      data: null,
+      error: { message: 'column "preorder_enabled" does not exist', code: "42703" },
+    };
+    supabaseMock.state.queue = [
+      {
+        data: [
+          variantRow({ id: "preorder", fulfilment_type: "pre_order" }),
+          variantRow({ id: "regular", fulfilment_type: "in_stock" }),
+        ],
+        error: null,
+      },
+    ];
+    const { getCatalog } = await freshProducts();
+    const result = await getCatalog();
+    expect(result.state).toBe("ready");
+    expect(result.products.map((product) => product.id)).toEqual(["regular"]);
+    expect(supabaseMock.state.selects.at(-1)).toContain("fulfilment_type");
+    expect(supabaseMock.state.selects.at(-1)).not.toContain("preorder_enabled");
+  });
+});
+
+describe("sitemap fulfilment filtering", () => {
+  const sitemapRow = (slug: string, overrides: Record<string, unknown> = {}) => ({
+    slug,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-02T00:00:00.000Z",
+    categories: { slug: "electronics", active: true },
+    fulfilment_type: "in_stock",
+    preorder_enabled: false,
+    preorder_delivery_min_days: null,
+    preorder_delivery_max_days: null,
+    preorder_message: "",
+    ...overrides,
+  });
+
+  it("keeps paused pre-orders identifiable and omits malformed configuration", async () => {
+    supabaseMock.state.probeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.contractProbeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    const rows = [
+      sitemapRow("regular"),
+      sitemapRow("preorder", {
+        fulfilment_type: "pre_order",
+        preorder_enabled: true,
+        preorder_delivery_min_days: 14,
+        preorder_delivery_max_days: 25,
+      }),
+      sitemapRow("disabled-preorder", {
+        fulfilment_type: "pre_order",
+        preorder_enabled: false,
+        preorder_delivery_min_days: 14,
+        preorder_delivery_max_days: 25,
+      }),
+      sitemapRow("malformed-preorder", {
+        fulfilment_type: "pre_order",
+        preorder_enabled: true,
+        preorder_delivery_min_days: null,
+        preorder_delivery_max_days: 25,
+      }),
+    ];
+    supabaseMock.state.queue = [{ data: rows, error: null }];
+    const { getSitemapProducts } = await freshProducts();
+    const result = await getSitemapProducts();
+    expect(result.map((entry) => entry.slug).sort()).toEqual([
+      "disabled-preorder",
+      "preorder",
+      "regular",
+    ]);
+  });
+
+  it("returns no product URLs when fulfilment schema state is unknown", async () => {
+    supabaseMock.state.probeResponse = {
+      data: null,
+      error: { message: "permission denied", code: "42501" },
+    };
+    const { getSitemapProducts } = await freshProducts();
+    await expect(getSitemapProducts()).resolves.toEqual([]);
+    expect(supabaseMock.state.selects).toHaveLength(0);
+  });
 });
 
 describe("product detail tri-state (regression 16)", () => {
@@ -308,6 +490,29 @@ describe("search result state and published-catalogue fallback", () => {
     const { searchCatalogProductsWithState: searchAgain } = await freshProducts();
     const failed = await searchAgain("camera");
     expect(failed).toEqual({ state: "unavailable", products: [] });
+  });
+
+  it("does not turn an unknown-schema response without contract keys into in-stock products", async () => {
+    supabaseMock.state.probeResponse = {
+      data: null,
+      error: { message: "permission denied", code: "42501" },
+    };
+    supabaseMock.state.queue = [{ data: [variantRow()], error: null }];
+    const { getCatalog } = await freshProducts();
+    const result = await getCatalog();
+    expect(result).toEqual({ state: "unavailable", products: [] });
+  });
+
+  it("does not turn a type-only response without its type key into in-stock products", async () => {
+    supabaseMock.state.probeResponse = { data: [supabaseMock.completeProbeRow], error: null };
+    supabaseMock.state.contractProbeResponse = {
+      data: null,
+      error: { message: 'column "preorder_enabled" does not exist', code: "42703" },
+    };
+    supabaseMock.state.queue = [{ data: [variantRow()], error: null }];
+    const { getCatalog } = await freshProducts();
+    const result = await getCatalog();
+    expect(result).toEqual({ state: "unavailable", products: [] });
   });
 
   it("does not map an explicitly inactive product into a result", async () => {

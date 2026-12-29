@@ -11,6 +11,7 @@ import {
 } from "@/lib/variant-selection";
 import { materializeCartLines, mergeCartRows, rowsFromCartLines } from "@/lib/cart-utils";
 import type { Product, ProductVariant } from "@/types/product";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
 let sequence = 0;
 function variant(overrides: Partial<ProductVariant> & { options: Record<string, string> }): ProductVariant {
@@ -355,5 +356,53 @@ describe("cart lines keep variants separate", () => {
     expect(rowsFromCartLines(lines)).toEqual([
       { productId: "product-1", variantId: "v-black-42", quantity: 2 },
     ]);
+  });
+});
+
+describe("pre-order variant stock exemption", () => {
+  const preorder: PreorderInfo = {
+    fulfilmentType: "pre_order",
+    preorderEnabled: true,
+    minDeliveryDays: 14,
+    maxDeliveryDays: 25,
+    preorderMessage: "",
+  };
+  const zeroStockVariants = [
+    variant({ id: "zero-black", options: { colour: "Black", size: "42" }, stock_quantity: 0 }),
+    variant({ id: "zero-white", options: { colour: "White", size: "42" }, stock_quantity: 0 }),
+  ];
+
+  it("allows valid pre-order options even when every physical variant is at zero", () => {
+    const product = makeProduct({ variants: zeroStockVariants, fulfilment: preorder, stock_quantity: 0 });
+    const result = evaluateSelection(product, { colour: "Black", size: "42" });
+    expect(result.canAdd).toBe(true);
+    expect(result.variant?.id).toBe("zero-black");
+    expect(optionValueState(product, "colour", "White", {})).toBe("available");
+  });
+
+  it("does not extend the exemption to disabled pre-order configuration", () => {
+    const product = makeProduct({
+      variants: zeroStockVariants,
+      fulfilment: { ...preorder, preorderEnabled: false },
+      stock_quantity: 0,
+    });
+    expect(evaluateSelection(product, { colour: "Black", size: "42" }).canAdd).toBe(false);
+    expect(optionValueState(product, "colour", "Black", {})).toBe("unavailable");
+  });
+
+  it("does not extend the exemption to an invalid estimate range", () => {
+    const product = makeProduct({
+      variants: zeroStockVariants,
+      fulfilment: { ...preorder, minDeliveryDays: 30, maxDeliveryDays: 10 },
+      stock_quantity: 0,
+    });
+    expect(evaluateSelection(product, { colour: "Black", size: "42" }).canAdd).toBe(false);
+    expect(optionValueState(product, "colour", "Black", {})).toBe("unavailable");
+  });
+
+  it("allows a variant-free zero-stock pre-order but not an ordinary sold-out product", () => {
+    const preorderProduct = makeProduct({ stock_quantity: 0, fulfilment: preorder });
+    expect(evaluateSelection(preorderProduct, {}).canAdd).toBe(true);
+    expect(evaluateSelection(makeProduct({ stock_quantity: 0 }), {}).canAdd).toBe(false);
   });
 });

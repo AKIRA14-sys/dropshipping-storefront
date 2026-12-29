@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { searchCatalog } from "@/lib/ai-catalog-search";
 import type { Product, ProductVariant } from "@/types/product";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
-const preOrderFulfilment: ProductFulfilment = {
-  type: "PRE_ORDER",
-  preOrder: { enabled: true, estimateMinDays: 14, estimateMaxDays: 25, message: "" },
+const preOrderFulfilment: PreorderInfo = {
+  fulfilmentType: "pre_order",
+  preorderEnabled: true,
+  minDeliveryDays: 14,
+  maxDeliveryDays: 25,
+  preorderMessage: "",
 };
 
 function product(overrides: Partial<Product> & { id: string; name: string }): Product {
@@ -99,8 +102,7 @@ const catalogue: Product[] = [
     id: "p6",
     name: "Broken Listing",
     price_ngn: 9000,
-    fulfilment: preOrderFulfilment,
-    preOrderBlocked: true,
+    fulfilment: { ...preOrderFulfilment, preorderEnabled: false },
   }),
 ];
 

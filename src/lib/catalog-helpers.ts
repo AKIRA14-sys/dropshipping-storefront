@@ -1,9 +1,24 @@
 import type { Product } from "@/types/product";
+import { isPreOrderPurchasable } from "@/lib/preorder-contract";
 
+export function productIsPreorder(product: Product): boolean {
+  return product.fulfilment?.fulfilmentType === "pre_order";
+}
+
+/**
+ * Client-side configuration check for an already-fetched catalogue product.
+ * The product-level Admin switch is authoritative; order creation independently
+ * revalidates the fresh database row before creating a payable order.
+ */
+export function productCanPreorder(product: Product): boolean {
+  return productIsPreorder(product) && isPreOrderPurchasable(product.fulfilment, true);
+}
+
+/** Whether the product can be ordered now (physical stock or a valid pre-order). */
 export function productHasStock(product: Product): boolean {
-  // Pre-order items are ordered from overseas after payment: physical stock of
-  // 0 does not make them unavailable, but a blocked configuration does.
-  if (product.fulfilment?.type === "PRE_ORDER") return !product.preOrderBlocked;
+  // A valid pre-order is available despite zero physical stock. An explicitly
+  // pre-order row with disabled/invalid configuration is never available.
+  if (productIsPreorder(product)) return productCanPreorder(product);
   return product.variants.length
     ? product.variants.some((variant) => variant.stock_quantity > 0)
     : product.stock_quantity > 0;

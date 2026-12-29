@@ -1,5 +1,5 @@
 import type { CategorySlug } from "@/types/category";
-import type { ProductFulfilment } from "@/lib/preorder-contract";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
 export interface ProductMeasurement {
   value: number;
@@ -73,12 +73,10 @@ export interface Product {
    */
   variantsUnverified?: boolean;
   /**
-   * Fulfilment type + pre-order configuration (adapter contract). Absent fields
-   * map to legacy in-stock behaviour; see src/lib/preorder-contract.ts.
+   * Normalized Admin fulfilment configuration. `null`/absent means an untouched
+   * legacy in-stock row; pre-order rows always use the lowercase internal type.
    */
-  fulfilment?: ProductFulfilment;
-  /** True when a PRE_ORDER product cannot be sold (disabled/invalid config or global off). */
-  preOrderBlocked?: boolean;
+  fulfilment?: PreorderInfo | null;
   attributes: ProductAttributes;
   search_terms: string[];
   featured: boolean;

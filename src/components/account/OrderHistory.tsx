@@ -6,7 +6,11 @@ import { ArrowRight, Package } from "lucide-react";
 import { storeCurrency } from "@/config/store";
 import { useAuth } from "@/context/AuthContext";
 import { formatDate, formatPrice } from "@/lib/utils";
-import { preOrderStatusMeta } from "@/lib/preorder-contract";
+import { isPreorderSnapshotType, preOrderStatusMeta } from "@/lib/preorder-contract";
+import {
+  mergeCustomerFulfilment,
+  type CustomerFulfilmentRow,
+} from "@/lib/order-fulfilment";
 
 interface OrderSummary {
   id: string;
@@ -16,7 +20,12 @@ interface OrderSummary {
   total_amount_ngn: number;
   currency_code?: string;
   created_at: string;
-  order_items?: Array<{ fulfilment_type?: string | null; fulfilment_status?: string | null }>;
+  order_items?: Array<{
+    id: string;
+    fulfilment_type?: string | null;
+    fulfilment_status?: string | null;
+    status?: string | null;
+  }>;
 }
 
 function humanize(value: string) {
@@ -37,15 +46,35 @@ export function OrderHistory() {
     }
     let cancelled = false;
     async function fetchOrders() {
+      const attachFulfilment = async (data: OrderSummary[]): Promise<OrderSummary[]> => {
+        const ids = data.map((order) => order.id);
+        if (!ids.length) return data;
+        try {
+          const { data: fulfilment, error } = await client!.rpc("get_storefront_order_fulfilment", {
+            p_order_ids: ids,
+          });
+          if (error) return data;
+          const rows = (fulfilment ?? []) as CustomerFulfilmentRow[];
+          return data.map((order) => ({
+            ...order,
+            order_items: mergeCustomerFulfilment(
+              order.order_items ?? [],
+              rows.filter((row) => row.order_id === order.id),
+            ),
+          }));
+        } catch {
+          return data;
+        }
+      };
       const primary = await client!
         .from("orders")
         .select(
-          "id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at,order_items(fulfilment_type,fulfilment_status)",
+          "id,tracking_code,status,payment_status,total_amount_ngn,currency_code,created_at,order_items(id)",
         )
         .eq("user_id", userId!)
         .order("created_at", { ascending: false });
 
-      if (primary.error?.code === "42703") {
+      if (primary.error?.code === "42703" || primary.error?.code === "PGRST204") {
         const fallback = await client!
           .from("orders")
           .select("id,tracking_code,status,payment_status,total_amount_ngn,created_at")
@@ -55,7 +84,7 @@ export function OrderHistory() {
         if (fallback.error) {
           setError("Order history is unavailable. Confirm the latest account database migration is applied.");
         } else {
-          setOrders((fallback.data ?? []) as OrderSummary[]);
+          setOrders(await attachFulfilment((fallback.data ?? []) as OrderSummary[]));
         }
         setLoading(false);
         return;
@@ -65,7 +94,7 @@ export function OrderHistory() {
       if (primary.error) {
         setError("Order history is unavailable. Confirm the latest account database migration is applied.");
       } else {
-        setOrders((primary.data ?? []) as OrderSummary[]);
+        setOrders(await attachFulfilment((primary.data ?? []) as OrderSummary[]));
       }
       setLoading(false);
     }
@@ -109,16 +138,23 @@ export function OrderHistory() {
                 <span className={`order-status status-${order.status}`}>{humanize(order.status)}</span>
                 <span className="payment-status">Payment: {humanize(order.payment_status)}</span>
                 {(order.order_items ?? [])
-                  .filter((item) => item.fulfilment_type === "PRE_ORDER" && item.fulfilment_status)
                   .filter(
-                    (item, index, all) =>
-                      all.findIndex((other) => other.fulfilment_status === item.fulfilment_status) === index,
+                    (item) =>
+                      isPreorderSnapshotType(item.fulfilment_type) &&
+                      Boolean(item.fulfilment_status ?? item.status),
                   )
-                  .map((item) => (
-                    <span key={item.fulfilment_status} className="payment-status preorder-history-chip">
-                      Pre-Order · {preOrderStatusMeta(item.fulfilment_status ?? "").label}
-                    </span>
-                  ))}
+                  .filter((item, index, all) => {
+                    const status = item.fulfilment_status ?? item.status;
+                    return all.findIndex((other) => (other.fulfilment_status ?? other.status) === status) === index;
+                  })
+                  .map((item) => {
+                    const status = item.fulfilment_status ?? item.status ?? "";
+                    return (
+                      <span key={status} className="payment-status preorder-history-chip">
+                        Pre-Order · {preOrderStatusMeta(status).label}
+                      </span>
+                    );
+                  })}
               </div>
             </div>
             <div className="order-history-end">

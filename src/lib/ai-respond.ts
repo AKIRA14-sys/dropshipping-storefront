@@ -9,7 +9,7 @@ import {
   type AssistantContext,
 } from "@/lib/ai-context";
 import { naira } from "@/lib/ai-assistant";
-import { productDisplayPrice, productHasStock } from "@/lib/catalog-helpers";
+import { productCanPreorder, productDisplayPrice, productHasStock, productIsPreorder } from "@/lib/catalog-helpers";
 import { matchShippingZone } from "@/lib/shipping";
 import { runAssistantModel } from "@/lib/ai-provider";
 import type { AiChatTurn, AiProductCard, AiProfile } from "@/types/ai-assistant";
@@ -135,7 +135,7 @@ function productLocalAnswer(context: AssistantContext, message: string): Assista
   }
   if (/pre ?order/.test(text)) {
     return localReply(
-      product.fulfilment?.type === "PRE_ORDER"
+      productIsPreorder(product)
         ? `Yes — the ${product.name} is a Pre-Order item. ${fulfilmentLine}`
         : `No — the ${product.name} is not on pre-order. ${fulfilmentLine}`,
     );
@@ -148,16 +148,19 @@ function productLocalAnswer(context: AssistantContext, message: string): Assista
   if (
     /(is (this|it) (available|in stock)|in stock|availability|available|do you have (it|this))/.test(text)
   ) {
-    const available =
-      product.fulfilment?.type === "PRE_ORDER" ? !product.preOrderBlocked : productHasStock(product);
+    const available = productIsPreorder(product) ? productCanPreorder(product) : productHasStock(product);
     if (available) {
+      const preOrder = productIsPreorder(product);
       const options = product.variants
-        .filter((variant) => variant.stock_quantity > 0)
+        .filter((variant) => preOrder || variant.stock_quantity > 0)
         .map((variant) => variant.label ?? Object.values(variant.options ?? {}).join(" / "))
         .filter(Boolean);
       return localReply(
         `Yes — the ${product.name} is available${options.length ? ` (${options.slice(0, 4).join(", ")})` : ""}.`,
       );
+    }
+    if (productIsPreorder(product)) {
+      return localReply(`The ${product.name} pre-order is currently unavailable. ${fulfilmentLine}`);
     }
     return localReply(
       `The ${product.name} is currently out of stock in Nigeria. Ask me and I can suggest similar products.`,
@@ -398,7 +401,7 @@ function localAnswer(context: AssistantContext, message: string, turns: AiChatTu
     const lead =
       matches.length > 1
         ? `I found ${matches.length} good options${matches.length >= 6 ? ' — say "show more" for additional matches' : ""}. Starting with ${best.name} at ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}:`
-        : `This one is a good match: ${best.name} is ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}, and it's in stock.${budgetNote} Want me to add it to your cart?`;
+        : `This one is a good match: ${best.name} is ${naira(price)}${best.compare_at_price_ngn ? ` (was ${naira(best.compare_at_price_ngn)})` : ""}, and it's ${productIsPreorder(best) ? "available for pre-order" : "in stock"}.${budgetNote} Want me to add it to your cart?`;
     return {
       reply: `${prefix}${lead}`,
       products: matches.map(productToCard),
@@ -410,7 +413,7 @@ function localAnswer(context: AssistantContext, message: string, turns: AiChatTu
   const fallbackPicks = rankProductsForProfile(context.products, profile, 4);
   if (fallbackPicks.length && (profile?.interestCategories.length || profile?.budgetBand)) {
     return {
-      reply: `${prefix}I couldn't match that exactly. Based on what you like, these are in stock right now:`,
+      reply: `${prefix}I couldn't match that exactly. Based on what you like, these are available to order right now (in stock or for pre-order):`,
       products: fallbackPicks.map(productToCard),
       handoff: false,
       source: "local",

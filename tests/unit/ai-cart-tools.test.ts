@@ -6,6 +6,7 @@ import {
   ALLOWED_CART_TOOLS,
 } from "@/lib/ai-cart-tools";
 import type { Product, ProductVariant } from "@/types/product";
+import type { PreorderInfo } from "@/lib/preorder-contract";
 
 const variant: ProductVariant = {
   id: "v-blue-42",
@@ -137,6 +138,42 @@ describe("NEZUKO cart tools (Part 7) — never checkout or payments", () => {
     expect(isBlockedCheckoutIntent("buy it now")).toBe(true);
     expect(isBlockedCheckoutIntent("how do I check out")).toBe(true);
     expect(isBlockedCheckoutIntent("what is the price")).toBe(false);
+  });
+
+  it("requires every option for a zero-stock pre-order but allows a complete valid choice", () => {
+    const preorder: PreorderInfo = {
+      fulfilmentType: "pre_order",
+      preorderEnabled: true,
+      minDeliveryDays: 14,
+      maxDeliveryDays: 25,
+      preorderMessage: "",
+    };
+    const product = sneaker();
+    product.fulfilment = preorder;
+    product.variants = product.variants.map((item) => ({ ...item, stock_quantity: 0 }));
+    const partial = executeCartTool(
+      {
+        tool: "add_to_cart",
+        productQuery: "canvas sneakers",
+        variantOptions: { colour: "Blue" },
+      },
+      [product],
+      [],
+    );
+    expect(partial.status).toBe("variant_required");
+    expect(partial.message).toContain("size");
+
+    const complete = executeCartTool(
+      {
+        tool: "add_to_cart",
+        productQuery: "canvas sneakers",
+        variantOptions: { colour: "Blue", size: "42" },
+      },
+      [product],
+      [],
+    );
+    expect(complete.status).toBe("confirmation_required");
+    expect(complete.action?.variantId).toBe("v-blue-42");
   });
 
   it("rejects out-of-stock variant adds instead of preparing them", () => {
