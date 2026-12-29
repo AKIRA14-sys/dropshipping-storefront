@@ -30,6 +30,7 @@ const STUB_SCHEMA = `
     id uuid primary key default gen_random_uuid(),
     user_id uuid,
     status text not null default 'confirmed',
+    payment_plan text not null default 'pay_now',
     total_amount_ngn numeric(12,2) not null default 0,
     preorder_local_delivery_fee_ngn numeric(12,2) not null default 0
   );
@@ -400,9 +401,27 @@ describe("migration 019 deferred local delivery fee lifecycle (PGlite)", () => {
     ).rejects.toThrow(/cannot be cancelled/);
   });
 
-  it("does not expose the fee tables to anonymous or customer roles directly", async () => {
+  it("lets a customer read zero fee rows and never the payment-link secrets", async () => {
     await db.query("set role authenticated");
     await asSession(CUSTOMER, false);
+    try {
+      // RLS admits only Admin, so a customer sees no rows rather than another order's fee.
+      const rows = await db.query("select * from public.preorder_local_fee_requests");
+      expect(rows.rows).toHaveLength(0);
+      // Live payment-link secrets are not granted to authenticated at all.
+      await expect(
+        db.query("select authorization_url from public.preorder_local_fee_payments"),
+      ).rejects.toThrow(/permission denied/);
+      await expect(db.query("select access_code from public.preorder_local_fee_payments")).rejects.toThrow(
+        /permission denied/,
+      );
+    } finally {
+      await db.query("reset role");
+    }
+  });
+
+  it("denies anonymous access to the fee tables", async () => {
+    await db.query("set role anon");
     try {
       await expect(db.query("select * from public.preorder_local_fee_requests")).rejects.toThrow(/permission denied/);
     } finally {

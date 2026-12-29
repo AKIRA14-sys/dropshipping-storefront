@@ -762,7 +762,7 @@ export function CheckoutForm({ status }: { status: CheckoutRuntimeStatus }) {
                             </span>
                           )}
                         </>
-                      ) : (
+                      ) : preOrderLines.length > 0 ? null : (
                         <p>
                           Pay on Delivery with our local rider is available in{" "}
                           <strong>Ibadan / Oyo State</strong>. For {stateRegion}, please use{" "}

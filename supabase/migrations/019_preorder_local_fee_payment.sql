@@ -80,6 +80,17 @@ revoke all on public.preorder_local_fee_payments from public, anon, authenticate
 grant select, insert, update on public.preorder_local_fee_requests to service_role;
 grant select, insert, update on public.preorder_local_fee_payments to service_role;
 
+-- Admin reads through RLS. Authenticated customers receive a SELECT grant but no
+-- policy admits them, so they see zero rows. The grant is needed because RLS alone
+-- is not enough: without it Admin's authenticated session receives "permission denied".
+grant select on public.preorder_local_fee_requests to authenticated;
+-- Column grant: authorization_url and access_code are live payment-link secrets.
+-- Admin's ledger view needs status and references, never these two columns.
+grant select (
+  id, request_id, order_id, payment_reference, amount_ngn, status,
+  initialized_at, failed_at, verified_at
+) on public.preorder_local_fee_payments to authenticated;
+
 drop policy if exists "nextvo admins read preorder local fees" on public.preorder_local_fee_requests;
 create policy "nextvo admins read preorder local fees" on public.preorder_local_fee_requests
   for select to authenticated using (public.nextvo_is_admin());
@@ -436,12 +447,46 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 7. Grants. Customer/Admin code paths use service_role or the Admin's
+-- 7. Pay on Delivery bypass guard. Checkout (018) appends a
+--    customer_preorder_acknowledged event for every pre-order line. A cart whose
+--    order is pay_on_delivery must never reach that point, so the whole checkout
+--    transaction is refused, regardless of which caller invoked it.
+-- ---------------------------------------------------------------------------
+create or replace function public.nextvo_guard_preorder_pod_bypass()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if new.event_type = 'customer_preorder_acknowledged' and exists (
+    select 1
+    from public.orders o
+    where o.id = new.order_id and o.payment_plan = 'pay_on_delivery'
+  ) then
+    raise exception 'Pay on Delivery is not available for Pre-Order items. Pay the product price now.'
+      using errcode = '22023';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists nextvo_guard_preorder_pod_bypass on public.nextvo_order_fulfilment_events;
+create trigger nextvo_guard_preorder_pod_bypass
+  before insert on public.nextvo_order_fulfilment_events
+  for each row execute function public.nextvo_guard_preorder_pod_bypass();
+
+revoke all on function public.nextvo_guard_preorder_pod_bypass() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 8. Grants. Customer/Admin code paths use service_role or the Admin's
 --    authenticated session through the nextvo_is_admin() gate above.
 -- ---------------------------------------------------------------------------
 revoke all on function public.nextvo_ensure_preorder_local_fee_request() from public, anon, authenticated;
-revoke all on function public.nextvo_preorder_order_ready_for_local_fee(uuid) from public, anon;
-grant execute on function public.nextvo_preorder_order_ready_for_local_fee(uuid) to authenticated, service_role;
+-- Readiness is an internal check used by the Admin RPC (security definer). It is not
+-- granted to customers, who could otherwise probe any order's fulfilment state.
+revoke all on function public.nextvo_preorder_order_ready_for_local_fee(uuid) from public, anon, authenticated;
+grant execute on function public.nextvo_preorder_order_ready_for_local_fee(uuid) to service_role;
 
 revoke all on function public.nextvo_admin_request_preorder_local_fee(uuid, boolean) from public, anon;
 grant execute on function public.nextvo_admin_request_preorder_local_fee(uuid, boolean) to authenticated, service_role;
