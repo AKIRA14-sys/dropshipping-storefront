@@ -110,6 +110,12 @@ export function isPodAvailableForLocation(settings: StoreSettings, stateRegion: 
   return isOyoState(stateRegion);
 }
 
+/**
+ * Client-side mirror of the checkout totals. `baseShippingFeeNgn` must be the
+ * delivery fee of the parcel charged at this checkout only (the in-stock parcel
+ * for mixed carts). Pre-order local delivery is deferred and must be computed
+ * separately on the pre-order subtotal; it is never added to `totalOrderNgn`.
+ */
 export function calculateOrderPaymentBreakdown(params: {
   subtotalNgn: number;
   baseShippingFeeNgn: number;
