@@ -128,3 +128,23 @@ export function lowestFreeShippingThreshold(zones: ShippingZone[]): number | nul
     .filter((value): value is number => value !== null && value > 0);
   return thresholds.length ? Math.min(...thresholds) : null;
 }
+
+/**
+ * Per-parcel delivery quotes. In-stock items are charged in the checkout total.
+ * Pre-order items are quoted for display only: their local delivery fee is
+ * payable when the order reaches NEXTVO, so it is never added to the total here.
+ */
+export function splitCheckoutDeliveryQuotes(
+  zones: ShippingZone[],
+  stateRegion: string,
+  inStockSubtotalNgn: number,
+  preOrderSubtotalNgn: number,
+  countryCode = "NG",
+): { inStockQuote: ShippingQuote | null; preOrderQuote: ShippingQuote | null } {
+  return {
+    inStockQuote:
+      inStockSubtotalNgn > 0 ? calculateShippingQuote(zones, stateRegion, inStockSubtotalNgn, countryCode) : null,
+    preOrderQuote:
+      preOrderSubtotalNgn > 0 ? calculateShippingQuote(zones, stateRegion, preOrderSubtotalNgn, countryCode) : null,
+  };
+}
