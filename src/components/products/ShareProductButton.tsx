@@ -8,6 +8,7 @@ export function ShareProductButton({ productName, slug }: { productName: string;
   const [copied, setCopied] = useState(false);
   const [qrSvg, setQrSvg] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   function getProductUrl() {
     if (typeof window === "undefined") return `/products/${slug}`;
@@ -68,31 +69,41 @@ export function ShareProductButton({ productName, slug }: { productName: string;
 
   return (
     <div className="pdp-share-bar" aria-label="Share product">
-      <button type="button" className="pdp-share-pill" onClick={() => void handleShare()}>
-        <Share2 size={14} aria-hidden="true" /> Share
-      </button>
-      <button type="button" className="pdp-share-pill pdp-share-whatsapp" onClick={handleWhatsApp}>
-        WhatsApp
-      </button>
-      <button type="button" className="pdp-share-pill" onClick={() => void handleCopy()}>
-        {copied ? (
-          <>
-            <Check size={14} aria-hidden="true" /> Copied!
-          </>
-        ) : (
-          <>
-            <Link2 size={14} aria-hidden="true" /> Copy link
-          </>
-        )}
-      </button>
       <button
         type="button"
-        className="pdp-share-pill pdp-share-qr-toggle"
-        aria-expanded={qrOpen}
-        onClick={() => void handleToggleQr()}
+        className="pdp-share-pill"
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        onClick={() => setMenuOpen((open) => !open)}
       >
-        <QrCode size={14} aria-hidden="true" /> QR code
+        <Share2 size={14} aria-hidden="true" /> Share
       </button>
+      {menuOpen && (
+        <div className="pdp-share-menu" role="menu">
+          {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+            <button type="button" role="menuitem" onClick={() => void handleShare()}>
+              Share…
+            </button>
+          )}
+          <button type="button" role="menuitem" onClick={() => void handleCopy()}>
+            {copied ? (
+              <>
+                <Check size={14} aria-hidden="true" /> Copied!
+              </>
+            ) : (
+              <>
+                <Link2 size={14} aria-hidden="true" /> Copy link
+              </>
+            )}
+          </button>
+          <button type="button" role="menuitem" onClick={handleWhatsApp}>
+            WhatsApp
+          </button>
+          <button type="button" role="menuitem" aria-expanded={qrOpen} onClick={() => void handleToggleQr()}>
+            <QrCode size={14} aria-hidden="true" /> QR code
+          </button>
+        </div>
+      )}
       {qrOpen && (
         <div className="pdp-share-qr-panel">
           {qrSvg ? (

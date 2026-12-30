@@ -260,7 +260,13 @@ export function ProductPurchasePanel({
   // Sticky mobile bar: Add to bag beside Buy now (or Pre-order now). Buy now uses the
   // same handler as Pay Now, so the account gate, pre-order acknowledgement and checkout
   // run exactly as on the cart path.
-  const buyNowDisabled = !canDirectCheckout || buyingPlan !== null;
+  // Buy now needs a valid selection, a verified bag and a purchasable item. It does not
+  // depend on checkoutEnabled: /checkout shows the closed state itself and creates nothing.
+  const buyNowDisabled =
+    buyingPlan !== null ||
+    !canChooseQuantity ||
+    verification !== "verified" ||
+    product.variantsUnverified === true;
   const barAddNode =
     (preOrder && !preOrderReady) || !baseAvailable ? (
       addNode
@@ -320,12 +326,13 @@ export function ProductPurchasePanel({
               <p className="preorder-banner-message">
                 {preOrderConfig.preorderMessage.trim() || PRE_ORDER_FALLBACK_MESSAGE}
               </p>
-              <div className="preorder-product-explanation">
+              <details className="preorder-product-explanation">
+                <summary>How this pre-order works</summary>
                 <p>{PRE_ORDER_PRODUCT_PAGE_COPY.sourcing}</p>
                 <p>{PRE_ORDER_PRODUCT_PAGE_COPY.shipping}</p>
                 <p>{PRE_ORDER_PRODUCT_PAGE_COPY.localDelivery}</p>
                 <p>{PRE_ORDER_PRODUCT_PAGE_COPY.market}</p>
-              </div>
+              </details>
               {!preOrderReady && (
                 <p className="preorder-banner-message">
                   Pre-Order is currently unavailable — this pre-order is paused and is not accepting new
@@ -377,7 +384,11 @@ export function ProductPurchasePanel({
         {availabilityText()}
       </p>
 
-      {!preOrder && stock !== null && <StockBar stock={stock} maxStock={Math.max(20, stock)} />}
+      {preOrderReady ? (
+        <StockBar stock={quantity} maxStock={20} label={`Up to 20 per order · ${quantity} of 20 selected`} />
+      ) : !preOrder && stock !== null ? (
+        <StockBar stock={stock} maxStock={Math.max(20, stock)} />
+      ) : null}
 
       {canChooseQuantity && (
         <div className="quantity-picker" aria-label="Quantity">
@@ -449,14 +460,20 @@ export function ProductPurchasePanel({
 
       <div className="pdp-mobile-bar" role="region" aria-label="Purchase">
         {barAddNode}
-        {checkoutEnabled && product.currency_code.toUpperCase() === "NGN" ? (
+        {product.currency_code.toUpperCase() === "NGN" ? (
           <button
             type="button"
             className="button button-dark pdp-mobile-buy"
             disabled={buyNowDisabled || (preOrder && !preOrderReady)}
             onClick={() => void handleQuickCheckout("pay_now")}
           >
-            {buyingPlan === "pay_now" ? "Opening checkout…" : preOrder ? "Pre-order now" : "Buy now"}
+            {buyingPlan === "pay_now"
+              ? "Opening checkout…"
+              : preOrder
+                ? preOrderReady
+                  ? "Pre-order now"
+                  : "Pre-order paused"
+                : "Buy now"}
           </button>
         ) : null}
       </div>
@@ -543,12 +560,13 @@ export function ProductPurchasePanel({
  * Stock progress bar for in-stock items. Uses the real stock count only; pre-orders
  * have no physical stock to show, so the bar is not rendered for them.
  */
-function StockBar({ stock, maxStock }: { stock: number; maxStock: number }) {
+function StockBar({ stock, maxStock, label }: { stock: number; maxStock: number; label?: string }) {
   const empty = stock <= 0;
   const low = !empty && stock <= 5;
   const pct = empty ? 0 : Math.max(6, Math.min(100, (stock / Math.max(maxStock, 1)) * 100));
   return (
-    <div className="stock-bar" aria-hidden="true">
+    <div className="stock-bar" aria-hidden={label ? undefined : "true"}>
+      {label && <p className="stock-bar-label">{label}</p>}
       <div className="stock-bar-track">
         <div
           className={`stock-bar-fill ${empty ? "is-empty" : low ? "is-low" : "is-ok"}`}

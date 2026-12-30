@@ -40,15 +40,29 @@ describe("camera search menu", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
-  it("requests the camera only after the shopper chooses QR and taps Open camera", async () => {
+  it("requests the camera only after the shopper chooses QR and taps Open camera instead", async () => {
     const getUserMedia = vi.fn().mockRejectedValue(new Error("denied"));
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
     render(<CameraSearchButton />);
     fireEvent.click(screen.getByRole("button", { name: "Search with camera" }));
     fireEvent.click(screen.getByRole("button", { name: /scan product qr/i }));
     expect(getUserMedia).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Open camera" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open camera instead" }));
     await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/Camera permission was not granted/)).not.toBeNull();
+  });
+});
+
+describe("gallery-first photo search", () => {
+  it("opens the gallery by default and uses the camera only from its own button", () => {
+    render(<CameraSearchButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Search with camera" }));
+    fireEvent.click(screen.getByRole("button", { name: /search with photo/i }));
+    const inputs = Array.from(document.querySelectorAll('input[type="file"]')) as HTMLInputElement[];
+    expect(inputs).toHaveLength(2);
+    // The gallery input must not force the camera on phones.
+    expect(inputs[0].hasAttribute("capture")).toBe(false);
+    expect(inputs[1].getAttribute("capture")).toBe("environment");
+    expect(screen.getByRole("button", { name: "Choose from gallery" })).not.toBeNull();
   });
 });

@@ -23,7 +23,8 @@ afterEach(cleanup);
 describe("ShareProductButton QR (Phase 13)", () => {
   it("encodes the public product URL and nothing else", async () => {
     render(<ShareProductButton productName="Camera Pro" slug="camera-pro" />);
-    fireEvent.click(screen.getByRole("button", { name: /qr code/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^share$/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /qr code/i }));
     expect(qrMock.toString).toHaveBeenCalledTimes(1);
     const [payload, options] = qrMock.toString.mock.calls[0] as [string, { type: string }];
     expect(payload).toContain("/products/camera-pro");
@@ -37,7 +38,8 @@ describe("ShareProductButton QR (Phase 13)", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(<ShareProductButton productName="Camera Pro" slug="camera-pro" />);
-    fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^share$/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /copy link/i }));
     expect(await screen.findByText(/copied/i)).not.toBeNull();
     expect(qrMock.toString).not.toHaveBeenCalled();
   });

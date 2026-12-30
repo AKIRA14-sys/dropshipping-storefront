@@ -134,7 +134,7 @@ describe("stock progress bar", () => {
     unmount();
   });
 
-  it("is not rendered for pre-orders", () => {
+  it("shows the per-order limit, not a stock count, for pre-orders", () => {
     const { container } = render(
       <ProductPurchasePanel
         product={product({ fulfilment: preOrderFulfilment, stock_quantity: 0 })}
@@ -142,6 +142,27 @@ describe("stock progress bar", () => {
         storeSettings={settings}
       />,
     );
-    expect(container.querySelector(".stock-bar")).toBeNull();
+    expect(container.querySelector(".stock-bar-label")?.textContent).toMatch(/Up to 20 per order/);
+    expect(container.querySelector(".stock-bar")?.textContent ?? "").not.toMatch(/left/);
+  });
+});
+
+describe("buy now when checkout is closed", () => {
+  it("stays enabled and leads to /checkout, which explains the closed state", async () => {
+    harness.addItem.mockClear();
+    render(<ProductPurchasePanel product={product()} checkoutEnabled={false} storeSettings={settings} />);
+    const buy = screen.getByRole("button", { name: "Buy now" }) as HTMLButtonElement;
+    expect(buy.disabled).toBe(false);
+    fireEvent.click(buy);
+    await vi.waitFor(() => expect(harness.push).toHaveBeenCalledWith("/checkout?plan=pay_now"));
+  });
+});
+
+describe("header", () => {
+  it("does not carry a saved-items (wishlist) link in the header", async () => {
+    const { readFileSync } = await import("node:fs");
+    const header = readFileSync("src/components/layout/Header.tsx", "utf8");
+    expect(header).not.toMatch(/view=saved/);
+    expect(header).toMatch(/CameraSearchButton/);
   });
 });
