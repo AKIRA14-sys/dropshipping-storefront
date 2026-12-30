@@ -534,3 +534,80 @@
     scroll-snap-align: start;
   }
 }
+
+/* ---------- Home hero: mobile carousel (desktop keeps the bento) ---------- */
+.hero-carousel {
+  display: none;
+}
+@media (max-width: 768px) {
+  .hero-carousel {
+    display: block;
+    margin: 0 0 8px;
+  }
+  .retail-hero-bento {
+    display: none !important;
+  }
+  .hero-carousel-track {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hero-carousel-track::-webkit-scrollbar {
+    display: none;
+  }
+  .hero-carousel-slide {
+    flex: 0 0 100%;
+    min-width: 100%;
+    scroll-snap-align: start;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px 16px;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06);
+  }
+  .hero-carousel-slide h1,
+  .hero-carousel-slide h2 {
+    margin: 0;
+    font-size: 1.35rem;
+    line-height: 1.2;
+  }
+  .hero-carousel-slide p {
+    margin: 0;
+    font-size: 0.92rem;
+    color: #444;
+  }
+  .hero-carousel-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .hero-carousel-actions .button {
+    min-height: 44px;
+  }
+  .hero-carousel-dots {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .hero-carousel-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: 0;
+    padding: 0;
+    background: #cfcfd4;
+    cursor: pointer;
+    transition:
+      width 0.25s ease,
+      background 0.25s ease;
+  }
+  .hero-carousel-dot.is-active {
+    width: 22px;
+    background: #111;
+  }
+}

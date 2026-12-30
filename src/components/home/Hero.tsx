@@ -7,6 +7,7 @@ import type { CatalogState } from "@/lib/products";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { CatalogEmptyState, CatalogErrorState } from "@/components/products/CatalogEmptyState";
 import { CategoryArtwork } from "@/components/categories/CategoryArtwork";
+import { HeroCarousel, type HeroSlide } from "@/components/home/HeroCarousel";
 
 export function Hero({
   products,
@@ -30,8 +31,38 @@ export function Hero({
     ...categories.filter((cat) => !cat.image_url),
   ].slice(0, 4);
 
+  const paymentLine = settings.podEnabled
+    ? ", your choice of Pay Now or Pay on Delivery."
+    : ", with secure Paystack checkout.";
+  // Mobile slides reuse the desktop copy. Desktop keeps the bento; CSS shows one or the other.
+  const slides: HeroSlide[] = [
+    {
+      id: "shop",
+      eyebrow: "NEXTVO IBADAN & NATIONWIDE GENERAL STORE",
+      title: "Phone accessories, smartwatches, power banks, home items & more.",
+      body: `Clear prices in Naira (₦)${paymentLine}`,
+      primary: { label: "Shop All Products", href: "/shop" },
+      secondary: { label: "Track My Order", href: "/track" },
+    },
+    {
+      id: "deals",
+      eyebrow: "DEALS & MARKDOWNS",
+      title: "Save on verified Naira deals",
+      body: "Shop current markdowns with clear old price crossed out and fast delivery.",
+      primary: { label: "Shop Deals", href: "/offers" },
+    },
+    {
+      id: "new",
+      eyebrow: "JUST IN IBADAN",
+      title: "Explore new arrivals",
+      body: "Chargers, earphones, smartwatches, gadgets, fashion & everyday home essentials.",
+      primary: { label: "See What’s New", href: "/new-arrivals" },
+    },
+  ];
+
   return (
     <section className="app-home-hero section-wrap" aria-labelledby="home-hero-title">
+      <HeroCarousel slides={slides} headingId="home-hero-title-mobile" />
       <div className="retail-hero-bento">
         <div className="retail-hero-main">
           <div className="retail-hero-copy">
