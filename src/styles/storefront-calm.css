@@ -224,3 +224,29 @@
     border: none;
   }
 }
+
+/* ---------- Stock progress bar (product page, in-stock items) ---------- */
+.stock-bar {
+  margin: 6px 0 10px;
+}
+.stock-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #f0f0f0;
+  overflow: hidden;
+}
+.stock-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+.stock-bar-fill.is-ok {
+  background: #10b981;
+}
+.stock-bar-fill.is-low {
+  background: #f59e0b;
+}
+.stock-bar-fill.is-empty {
+  background: #d1d5db;
+}

@@ -377,6 +377,8 @@ export function ProductPurchasePanel({
         {availabilityText()}
       </p>
 
+      {!preOrder && stock !== null && <StockBar stock={stock} maxStock={Math.max(20, stock)} />}
+
       {canChooseQuantity && (
         <div className="quantity-picker" aria-label="Quantity">
           <span>Quantity</span>
@@ -533,6 +535,26 @@ export function ProductPurchasePanel({
         </Link>
         .
       </p>
+    </div>
+  );
+}
+
+/**
+ * Stock progress bar for in-stock items. Uses the real stock count only; pre-orders
+ * have no physical stock to show, so the bar is not rendered for them.
+ */
+function StockBar({ stock, maxStock }: { stock: number; maxStock: number }) {
+  const empty = stock <= 0;
+  const low = !empty && stock <= 5;
+  const pct = empty ? 0 : Math.max(6, Math.min(100, (stock / Math.max(maxStock, 1)) * 100));
+  return (
+    <div className="stock-bar" aria-hidden="true">
+      <div className="stock-bar-track">
+        <div
+          className={`stock-bar-fill ${empty ? "is-empty" : low ? "is-low" : "is-ok"}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
     </div>
   );
 }
