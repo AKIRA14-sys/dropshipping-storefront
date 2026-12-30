@@ -114,7 +114,7 @@ describe("pre-order purchase controls", () => {
         selectedVariant={{ ...variant, stock_quantity: 0 }}
       />,
     );
-    const control = screen.getByRole("button", { name: /pre-order now/i });
+    const control = screen.getAllByRole("button", { name: /pre-order now/i })[0];
     expect((control as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(control);
     expect(cartMock.addItem).toHaveBeenCalledTimes(1);
@@ -172,7 +172,7 @@ describe("pre-order PDP experience", () => {
     expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.shipping)).not.toBeNull();
     expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.localDelivery)).not.toBeNull();
     expect(screen.getByText(PRE_ORDER_PRODUCT_PAGE_COPY.market)).not.toBeNull();
-    expect(screen.getByRole("button", { name: /pre-order now/i })).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: /pre-order now/i })[0]).not.toBeNull();
     expect(screen.queryByText(/in stock/i)).toBeNull();
   });
 

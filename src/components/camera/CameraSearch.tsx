@@ -209,8 +209,8 @@ function QrScanner({
         <video ref={videoRef} className="camera-video" playsInline muted aria-label="Camera preview" />
       )}
       {status === "idle" && (
-        <button type="button" className="camera-primary" onClick={() => void startCamera()}>
-          Open camera
+        <button type="button" className="camera-secondary" onClick={() => void startCamera()}>
+          Open camera instead
         </button>
       )}
       {status === "starting" && (
@@ -219,8 +219,8 @@ function QrScanner({
         </p>
       )}
       {status === "scanning" && <p className="camera-hint">Point the camera at the product QR code.</p>}
-      <button type="button" className="camera-secondary" onClick={() => fileRef.current?.click()}>
-        Choose a QR photo instead
+      <button type="button" className="camera-primary" onClick={() => fileRef.current?.click()}>
+        Choose a QR photo
       </button>
       <input
         ref={fileRef}
@@ -234,7 +234,7 @@ function QrScanner({
         }}
       />
       {error && (
-        <p className="camera-error" role="alert">
+        <p className="camera-hint" role="status">
           {error}
         </p>
       )}
@@ -300,6 +300,7 @@ type PhotoResult = { product: Product; distance: number };
 
 function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBack: () => void }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -350,7 +351,8 @@ function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBac
   return (
     <div className="camera-body">
       <p className="camera-hint">
-        Take or choose a photo of the item. We look for visually similar products in this store only.
+        Choose a photo of the item from your gallery. We look for visually similar products in this store
+        only.
       </p>
       {preview && <img className="camera-preview" src={preview} alt="Your photo" />}
       <button
@@ -359,10 +361,29 @@ function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBac
         disabled={busy}
         onClick={() => fileRef.current?.click()}
       >
-        {busy ? "Searching…" : preview ? "Choose another photo" : "Choose or take a photo"}
+        {busy ? "Searching…" : preview ? "Choose another photo" : "Choose from gallery"}
+      </button>
+      <button
+        type="button"
+        className="camera-secondary"
+        disabled={busy}
+        onClick={() => cameraRef.current?.click()}
+      >
+        Use camera instead
       </button>
       <input
         ref={fileRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void search(file);
+          event.target.value = "";
+        }}
+      />
+      <input
+        ref={cameraRef}
         type="file"
         accept="image/*"
         capture="environment"

@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   Flame,
   Grid2X2,
-  Heart,
   PackageCheck,
   ShieldCheck,
   ShoppingBag,
@@ -16,7 +15,6 @@ import {
 } from "lucide-react";
 import type { Category } from "@/types/category";
 import { useCart } from "@/context/CartContext";
-import { useWishlist } from "@/context/WishlistContext";
 import { Navigation } from "@/components/layout/Navigation";
 import { MobileMenu } from "@/components/layout/MobileMenu";
 import { StoreLogo } from "@/components/layout/Logo";
@@ -28,7 +26,6 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname();
   const { itemCount } = useCart();
-  const { count: wishlistCount } = useWishlist();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -127,17 +124,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
             <UserRound size={19} strokeWidth={1.9} />
             <span>Account</span>
           </Link>
-          <Link
-            className="header-action-link app-header-wishlist"
-            href="/cart?view=saved"
-            aria-label={`Saved items, ${wishlistCount} saved`}
-          >
-            <Heart size={19} strokeWidth={1.9} />
-            <span>Saved</span>
-            {wishlistCount > 0 && (
-              <b className="bag-count wishlist-count">{wishlistCount > 99 ? "99+" : wishlistCount}</b>
-            )}
-          </Link>
+
           <Link
             className="bag-link app-header-cart"
             href="/cart"

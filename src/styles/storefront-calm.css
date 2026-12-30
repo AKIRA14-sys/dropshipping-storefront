@@ -270,7 +270,7 @@
 .camera-sheet {
   width: 100%;
   max-width: 480px;
-  max-height: 88vh;
+  max-height: 70vh;
   overflow: auto;
   background: #fff;
   border-radius: 18px 18px 0 0;
@@ -462,4 +462,152 @@
   border-radius: 10px;
   border: 1px solid #ddd;
   font: inherit;
+}
+
+/* ---------- Share menu, pre-order details and capacity label ---------- */
+.pdp-share-bar {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pdp-share-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15);
+  border: 1px solid #eee;
+}
+.pdp-share-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.pdp-share-menu button:hover {
+  background: #f5f5f5;
+}
+.stock-bar-label {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  color: #444;
+}
+.preorder-product-explanation summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 6px 0;
+}
+
+/* ---------- Related rows: horizontal swipe on phones ---------- */
+@media (max-width: 768px) {
+  .recently-viewed .product-grid,
+  .related-products .product-grid,
+  .recently-viewed .home-carousel-product-grid,
+  .product-related-row {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 12px;
+    padding-bottom: 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .recently-viewed .product-grid > *,
+  .related-products .product-grid > *,
+  .recently-viewed .home-carousel-product-grid > *,
+  .product-related-row > * {
+    flex: 0 0 44%;
+    min-width: 44%;
+    scroll-snap-align: start;
+  }
+}
+
+/* ---------- Home hero: mobile carousel (desktop keeps the bento) ---------- */
+.hero-carousel {
+  display: none;
+}
+@media (max-width: 768px) {
+  .hero-carousel {
+    display: block;
+    margin: 0 0 8px;
+  }
+  .retail-hero-bento {
+    display: none !important;
+  }
+  .hero-carousel-track {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hero-carousel-track::-webkit-scrollbar {
+    display: none;
+  }
+  .hero-carousel-slide {
+    flex: 0 0 100%;
+    min-width: 100%;
+    scroll-snap-align: start;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px 16px;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06);
+  }
+  .hero-carousel-slide h1,
+  .hero-carousel-slide h2 {
+    margin: 0;
+    font-size: 1.35rem;
+    line-height: 1.2;
+  }
+  .hero-carousel-slide p {
+    margin: 0;
+    font-size: 0.92rem;
+    color: #444;
+  }
+  .hero-carousel-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .hero-carousel-actions .button {
+    min-height: 44px;
+  }
+  .hero-carousel-dots {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .hero-carousel-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: 0;
+    padding: 0;
+    background: #cfcfd4;
+    cursor: pointer;
+    transition:
+      width 0.25s ease,
+      background 0.25s ease;
+  }
+  .hero-carousel-dot.is-active {
+    width: 22px;
+    background: #111;
+  }
 }
