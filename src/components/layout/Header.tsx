@@ -21,6 +21,7 @@ import { Navigation } from "@/components/layout/Navigation";
 import { MobileMenu } from "@/components/layout/MobileMenu";
 import { StoreLogo } from "@/components/layout/Logo";
 import { HeaderSearch } from "@/components/layout/HeaderSearch";
+import { CameraSearchButton } from "@/components/camera/CameraSearch";
 
 export function SiteHeader({ categories }: { categories: Category[] }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -121,6 +122,7 @@ export function SiteHeader({ categories }: { categories: Category[] }) {
         </div>
 
         <div className="header-actions app-header-actions">
+          <CameraSearchButton />
           <Link className="header-action-link app-header-me" href="/account" aria-label="Account">
             <UserRound size={19} strokeWidth={1.9} />
             <span>Account</span>

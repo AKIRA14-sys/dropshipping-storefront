@@ -250,3 +250,216 @@
 .stock-bar-fill.is-empty {
   background: #d1d5db;
 }
+
+/* ---------- Camera search (header button and sheet) ---------- */
+.camera-search-trigger {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.camera-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+.camera-sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 88vh;
+  overflow: auto;
+  background: #fff;
+  border-radius: 18px 18px 0 0;
+  padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
+}
+.camera-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.camera-sheet-close {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 4px;
+}
+.camera-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.camera-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid #e5e5e5;
+  background: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.camera-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.camera-video,
+.camera-preview {
+  width: 100%;
+  border-radius: 12px;
+  background: #111;
+  max-height: 320px;
+  object-fit: cover;
+}
+.camera-primary,
+.camera-secondary {
+  min-height: 46px;
+  border-radius: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid #111;
+}
+.camera-primary {
+  background: #111;
+  color: #fff;
+}
+.camera-primary:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.camera-secondary {
+  background: #fff;
+  color: #111;
+}
+.camera-back {
+  background: none;
+  border: 0;
+  color: #555;
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: center;
+}
+.camera-hint {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #444;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.camera-error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 0.9rem;
+}
+.camera-notice {
+  margin: 0 0 8px;
+  color: #b45309;
+  font-size: 0.9rem;
+}
+.camera-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.camera-results button {
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #e5e5e5;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 500;
+}
+.camera-spin {
+  animation: camera-spin 1s linear infinite;
+}
+@keyframes camera-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Sample reviews (preview only) ---------- */
+.sample-reviews {
+  margin: 20px 16px;
+}
+.sample-reviews-banner {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+}
+.sample-reviews h2 {
+  font-size: 1.05rem;
+  margin: 0 0 10px;
+}
+.sample-reviews-avg {
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: #666;
+  margin-left: 6px;
+}
+.sample-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sample-review-list li {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #eee;
+  background: #fff;
+}
+.sample-review-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+.sample-stars {
+  display: inline-flex;
+  gap: 1px;
+  color: #f59e0b;
+}
+.sample-review-date {
+  color: #888;
+  font-size: 0.75rem;
+  margin-left: auto;
+}
+.sample-review-list p {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+}
+.sample-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sample-review-form input,
+.sample-review-form select,
+.sample-review-form textarea {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+  font: inherit;
+}
