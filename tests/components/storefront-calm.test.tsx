@@ -120,3 +120,28 @@ describe("product page sticky purchase bar", () => {
     expect(harness.addItem).not.toHaveBeenCalled();
   });
 });
+
+describe("stock progress bar", () => {
+  it("renders for in-stock items with the low-stock state at 5 or fewer", () => {
+    const { container, unmount } = render(
+      <ProductPurchasePanel
+        product={product({ stock_quantity: 3 })}
+        checkoutEnabled
+        storeSettings={settings}
+      />,
+    );
+    expect(container.querySelector(".stock-bar-fill.is-low")).not.toBeNull();
+    unmount();
+  });
+
+  it("is not rendered for pre-orders", () => {
+    const { container } = render(
+      <ProductPurchasePanel
+        product={product({ fulfilment: preOrderFulfilment, stock_quantity: 0 })}
+        checkoutEnabled
+        storeSettings={settings}
+      />,
+    );
+    expect(container.querySelector(".stock-bar")).toBeNull();
+  });
+});

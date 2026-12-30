@@ -10,6 +10,7 @@ import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_SETTINGS } from "@/lib/store-setti
 import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
 import { ProductGallery } from "@/components/products/ProductGallery";
 import { ProductPurchasePanel } from "@/components/products/ProductPurchasePanel";
+import { SampleReviews } from "@/components/products/SampleReviews";
 import { RecentlyViewed } from "@/components/products/RecentlyViewed";
 import { ProductGrid } from "@/components/products/ProductGrid";
 import { productJsonLd } from "@/lib/seo";
@@ -297,6 +298,7 @@ export default async function ProductPage({ params }: { params: Params }) {
       </div>
 
       <HonestReviewsSection reviews={reviews} promo={promo} compact />
+      <SampleReviews productId={product.id} />
       <RecentlyViewed currentProduct={product} />
     </div>
   );
