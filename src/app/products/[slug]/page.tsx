@@ -9,6 +9,7 @@ import { getStoreReviews } from "@/lib/store-settings-server";
 import { DEFAULT_PROMO_RUNTIME, DEFAULT_STORE_SETTINGS } from "@/lib/store-settings";
 import { HonestReviewsSection } from "@/components/home/HonestReviewsSection";
 import { ProductGallery } from "@/components/products/ProductGallery";
+import { PROBLEM_SOLVING_TITLE } from "@/lib/problem-solving";
 import { ProductPurchasePanel } from "@/components/products/ProductPurchasePanel";
 import { SampleReviews } from "@/components/products/SampleReviews";
 import { RecentlyViewed } from "@/components/products/RecentlyViewed";
@@ -179,6 +180,16 @@ export default async function ProductPage({ params }: { params: Params }) {
               {product.subcategory_name ? ` · ${product.subcategory_name.toUpperCase()}` : ""}
             </span>
             {product.brand && <p className="detail-brand">{product.brand}</p>}
+            {product.is_problem_solving && (
+              <p className="ps-classification-line">
+                <span>
+                  {PROBLEM_SOLVING_TITLE}
+                  {product.problem_solving_subcategory_name
+                    ? ` → ${product.problem_solving_subcategory_name}`
+                    : ""}
+                </span>
+              </p>
+            )}
             <h1>{product.name}</h1>
             <ProductPurchasePanel
               product={product}

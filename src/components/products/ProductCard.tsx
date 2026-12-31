@@ -12,7 +12,7 @@ import { formatPrice } from "@/lib/utils";
 import { ProductCardImage } from "@/components/products/ProductCardImage";
 
 /**
- * Minimal storefront card: image, name, price and at most one badge. Purchase actions,
+ * Minimal storefront card: image, name, price and up to two corner badges. Purchase actions,
  * wishlist, quick view and the long pre-order disclosure live on the product page, so
  * the grid stays calm and every card is the same height. The whole card is the link.
  */
@@ -34,13 +34,17 @@ export function ProductCard({
   const primaryImageUrl = product.card_image_url || product.image_url;
   const href = `/products/${product.slug}`;
 
-  // One badge at most: pre-order wins, then sale, then new arrival.
-  let badge: { label: string; tone: "preorder" | "sale" | "new" | "soldout" } | null = null;
-  if (preOrder && preOrderAvailable) badge = { label: "Pre-order", tone: "preorder" };
-  else if (preOrder) badge = { label: "Paused", tone: "soldout" };
-  else if (onSale && discount > 0) badge = { label: `-${discount}%`, tone: "sale" };
-  else if (!onSale && product.is_new_arrival) badge = { label: "New", tone: "new" };
-  else if (!available) badge = { label: "Out of stock", tone: "soldout" };
+  // Two independent corner badges plus one status label. Problem-Solving is a discovery
+  // tag (top-left); Pre-order is a purchase state (top-right, only when purchasable).
+  // Sale, new-arrival, paused and out-of-stock labels sit bottom-left so they never
+  // collide with a corner badge. Pre-order products never show an out-of-stock label.
+  const problemSolving = product.is_problem_solving === true;
+  const preOrderBadge = preOrder && preOrderAvailable;
+  let status: { label: string; tone: "sale" | "new" | "soldout" } | null = null;
+  if (preOrder && !preOrderAvailable) status = { label: "Paused", tone: "soldout" };
+  else if (onSale && discount > 0) status = { label: `-${discount}%`, tone: "sale" };
+  else if (!onSale && product.is_new_arrival) status = { label: "New", tone: "new" };
+  else if (!available && !preOrderAvailable) status = { label: "Out of stock", tone: "soldout" };
 
   return (
     <article className="product-card">
@@ -59,8 +63,14 @@ export function ProductCard({
               <ImageOff size={28} aria-hidden="true" />
             </div>
           )}
-          {badge && (
-            <span className={`product-card-badge product-card-badge--${badge.tone}`}>{badge.label}</span>
+          {problemSolving && (
+            <span className="product-card-badge product-card-badge--problem-solving">Problem-Solving</span>
+          )}
+          {preOrderBadge && (
+            <span className="product-card-badge product-card-badge--preorder">Pre-order</span>
+          )}
+          {status && (
+            <span className={`product-card-status product-card-status--${status.tone}`}>{status.label}</span>
           )}
         </div>
         <div className="product-card-body">

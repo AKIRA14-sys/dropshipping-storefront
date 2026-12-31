@@ -84,4 +84,19 @@ export interface Product {
   stock_quantity: number;
   created_at: string;
   paid_units_sold?: number;
+  /**
+   * Problem-Solving Finds classification (Admin contract, docs/problem-solving-contract.md).
+   * A parallel discovery tag: the product keeps its normal category and subcategory.
+   * Absent or unverified rows read as not marked.
+   */
+  is_problem_solving?: boolean;
+  problem_solving_subcategory_slug?: string | null;
+  problem_solving_subcategory_name?: string | null;
+  /**
+   * Optional demonstration video. Set only when Admin approved it and the URL passed the
+   * same-host and format checks in product-video.ts. Null otherwise.
+   */
+  product_video_url?: string | null;
+  product_video_poster_url?: string | null;
+  product_video_title?: string | null;
 }

@@ -1,3 +1,4 @@
+import { PROBLEM_SOLVING_TITLE } from "@/lib/problem-solving";
 import type { Product } from "@/types/product";
 
 const MAX_ATTRIBUTE_DEPTH = 6;
@@ -136,6 +137,12 @@ export function buildProductSearchText(product: Product): string {
   addSearchValue(values, category?.slug);
   addSearchValue(values, subcategory?.name);
   addSearchValue(values, subcategory?.slug);
+  // Problem-Solving labels only exist on products the store marked, so other products'
+  // search text and ranking are unchanged.
+  if (product.is_problem_solving === true) {
+    addSearchValue(values, PROBLEM_SOLVING_TITLE);
+    addSearchValue(values, product.problem_solving_subcategory_name);
+  }
 
   const attributes = isRecord(product.attributes) ? product.attributes : {};
   const seen = new WeakSet<object>();
