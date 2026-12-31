@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, ImageOff, Loader2, QrCode, X } from "lucide-react";
 import { productPathFromQrPayload } from "@/lib/qr-payload";
+import { formatPrice } from "@/lib/utils";
 import { dHash, greyGridFromRgba, rankVisualMatches, type HashedProduct } from "@/lib/visual-search";
 import type { Product } from "@/types/product";
 
@@ -298,6 +299,23 @@ async function hashImageFile(file: File): Promise<string> {
 
 type PhotoResult = { product: Product; distance: number };
 
+type SmartState = { kind: "matched"; matches: SmartMatch[] } | { kind: "no-match" };
+
+interface SmartMatch {
+  id: string;
+  slug: string;
+  name: string;
+  priceNgn: number;
+  imageUrl: string | null;
+  purchasable: boolean;
+}
+
+interface SmartResponse {
+  status: "matched" | "no-match" | "invalid" | "unavailable" | "rate-limited";
+  matches?: SmartMatch[];
+  error?: string;
+}
+
 function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBack: () => void }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
@@ -305,44 +323,74 @@ function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBac
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [results, setResults] = useState<PhotoResult[] | null>(null);
+  const [smart, setSmart] = useState<SmartState | null>(null);
   const [error, setError] = useState("");
+
+  async function searchOnDevice(file: File) {
+    const queryHash = await hashImageFile(file);
+    setProgress("Finding similar products in our store…");
+    const response = await fetch("/api/search", { cache: "no-store" });
+    if (!response.ok) throw new Error("catalogue");
+    const body = (await response.json()) as { products?: Product[] };
+    const products = (body.products ?? [])
+      .filter((product) => (product.card_image_url || product.image_url) && !product.variantsUnverified)
+      .slice(0, MAX_COMPARE);
+
+    const hashed: (HashedProduct & { product: Product })[] = [];
+    let unreadable = 0;
+    for (let i = 0; i < products.length; i += CONCURRENCY) {
+      const batch = products.slice(i, i + CONCURRENCY);
+      const hashes = await Promise.all(
+        batch.map((product) => hashImageUrl(product.card_image_url || product.image_url || "")),
+      );
+      batch.forEach((product, index) => {
+        const hash = hashes[index];
+        if (hash) hashed.push({ id: product.id, hash, product });
+        else unreadable += 1;
+      });
+      setProgress(`Compared ${Math.min(i + CONCURRENCY, products.length)} of ${products.length} products…`);
+    }
+
+    const ranked = rankVisualMatches(queryHash, hashed);
+    const byId = new Map(hashed.map((entry) => [entry.id, entry.product]));
+    setResults(ranked.map((match) => ({ product: byId.get(match.id)!, distance: match.distance })));
+    setProgress(unreadable ? `${unreadable} product photos could not be compared on this device.` : "");
+  }
 
   async function search(file: File) {
     setBusy(true);
     setError("");
     setResults(null);
+    setSmart(null);
     setPreview(URL.createObjectURL(file));
+    setProgress("Analysing your photo…");
     try {
-      const queryHash = await hashImageFile(file);
-      setProgress("Finding similar products in our store…");
-      const response = await fetch("/api/search", { cache: "no-store" });
-      if (!response.ok) throw new Error("catalogue");
-      const body = (await response.json()) as { products?: Product[] };
-      const products = (body.products ?? [])
-        .filter((product) => (product.card_image_url || product.image_url) && !product.variantsUnverified)
-        .slice(0, MAX_COMPARE);
-
-      const hashed: (HashedProduct & { product: Product })[] = [];
-      let unreadable = 0;
-      for (let i = 0; i < products.length; i += CONCURRENCY) {
-        const batch = products.slice(i, i + CONCURRENCY);
-        const hashes = await Promise.all(
-          batch.map((product) => hashImageUrl(product.card_image_url || product.image_url || "")),
-        );
-        batch.forEach((product, index) => {
-          const hash = hashes[index];
-          if (hash) hashed.push({ id: product.id, hash, product });
-          else unreadable += 1;
-        });
-        setProgress(`Compared ${Math.min(i + CONCURRENCY, products.length)} of ${products.length} products…`);
+      const form = new FormData();
+      form.append("photo", file);
+      const response = await fetch("/api/search/visual", { method: "POST", body: form, cache: "no-store" });
+      const body = (await response.json().catch(() => null)) as SmartResponse | null;
+      if (body?.status === "matched") {
+        setSmart({ kind: "matched", matches: body.matches ?? [] });
+        setProgress("");
+      } else if (body?.status === "no-match") {
+        setSmart({ kind: "no-match" });
+        setProgress("");
+      } else if (response.status === 413 || response.status === 400) {
+        setError(body?.error ?? "Please upload a JPEG, PNG or WebP photo under 5 MB.");
+      } else if (response.status === 429) {
+        setError("Too many photo searches. Please wait a minute and try again.");
+      } else {
+        // Smart search unavailable: fall back to the on-device visual match.
+        setProgress("Smart matching is unavailable, so we are comparing photos on this device…");
+        await searchOnDevice(file);
       }
-
-      const ranked = rankVisualMatches(queryHash, hashed);
-      const byId = new Map(hashed.map((entry) => [entry.id, entry.product]));
-      setResults(ranked.map((match) => ({ product: byId.get(match.id)!, distance: match.distance })));
-      setProgress(unreadable ? `${unreadable} product photos could not be compared on this device.` : "");
     } catch {
-      setError("Photo search is unavailable right now. Please try again or browse the shop.");
+      try {
+        setProgress("Comparing photos on this device…");
+        await searchOnDevice(file);
+      } catch {
+        setError("Photo search is unavailable right now. Please try again or browse the shop.");
+      }
     } finally {
       setBusy(false);
     }
@@ -351,8 +399,8 @@ function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBac
   return (
     <div className="camera-body">
       <p className="camera-hint">
-        Choose a photo of the item from your gallery. We look for visually similar products in this store
-        only.
+        Choose a photo of the item. We match it only against products in this store. Your photo is used for
+        this search and is not kept.
       </p>
       {preview && <img className="camera-preview" src={preview} alt="Your photo" />}
       <button
@@ -400,7 +448,27 @@ function PhotoSearch({ onOpen, onBack }: { onOpen: (path: string) => void; onBac
           {error}
         </p>
       )}
-      {results && !busy && (
+      {smart?.kind === "no-match" && !busy && (
+        <p className="camera-hint" role="status">
+          <ImageOff size={14} aria-hidden="true" /> No close product match found. Try another picture or
+          browse the store.
+        </p>
+      )}
+      {smart?.kind === "matched" && !busy && (
+        <ul className="camera-results">
+          {smart.matches.map((match) => (
+            <li key={match.id}>
+              <button type="button" onClick={() => onOpen(`/products/${match.slug}`)}>
+                {match.imageUrl && <img src={match.imageUrl} alt="" width={48} height={48} loading="lazy" />}
+                <span>{match.name}</span>
+                <span>{formatPrice(match.priceNgn)}</span>
+                {!match.purchasable && <span>View only for now</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {results && !busy && !smart && (
         <>
           {progress && <p className="camera-hint">{progress}</p>}
           {results.length === 0 ? (
