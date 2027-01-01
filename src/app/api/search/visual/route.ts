@@ -1,11 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCatalog } from "@/lib/products";
-import {
-  isAllowedCandidateUrl,
-  MAX_CANDIDATE_IMAGE_BYTES,
-  runVisualSearch,
-} from "@/lib/visual-search-pipeline";
-import { detectImageType, MAX_UPLOAD_BYTES } from "@/lib/visual-upload";
+import { fetchStorageImage } from "@/lib/supabase-storage";
+import { runVisualSearch } from "@/lib/visual-search-pipeline";
+import { MAX_UPLOAD_BYTES } from "@/lib/visual-upload";
 import { visionModelChain } from "@/lib/visual-vision";
 
 export const runtime = "nodejs";
@@ -15,7 +12,6 @@ export const maxDuration = 60;
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT = 12;
-const CANDIDATE_FETCH_TIMEOUT_MS = 3_000;
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
 /** Per-instance fixed-window limit. Serverless instances do not share it, so it is a brake, not a quota. */
@@ -37,25 +33,8 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
-async function fetchCandidateImage(
-  url: string,
-): Promise<{ bytes: Uint8Array; type: "jpeg" | "png" | "webp" } | null> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
-  if (!supabaseUrl || !isAllowedCandidateUrl(url, supabaseUrl)) return null;
-  try {
-    const response = await fetch(url, {
-      redirect: "error",
-      cache: "force-cache",
-      signal: AbortSignal.timeout(CANDIDATE_FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    if (buffer.length === 0 || buffer.length > MAX_CANDIDATE_IMAGE_BYTES) return null;
-    const type = detectImageType(buffer);
-    return type ? { bytes: buffer, type } : null;
-  } catch {
-    return null;
-  }
+function fetchCandidateImage(url: string) {
+  return fetchStorageImage(url, { supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "" });
 }
 
 export async function POST(request: Request) {
