@@ -79,9 +79,11 @@ function toDataUri(bytes: Uint8Array, type: UploadImageType): string {
 
 /** Shortlist batches read the catalogue in turn; each batch is one vision call. */
 export const SHORTLIST_BATCH_SIZE = 120;
-export const MAX_SHORTLIST_PRODUCTS = 480;
-/** Time budgets (ms). Worst case: shortlist + 6 image fetches at 3s each + verify stays under the route's 60s limit. */
-export const SHORTLIST_BUDGET_MS = 20_000;
+export const MAX_SHORTLIST_PRODUCTS = 1000;
+/** Shortlist batches read in parallel groups of this size, in catalogue order. */
+export const SHORTLIST_CONCURRENCY = 3;
+/** Time budgets (ms). Worst case: shortlist (30s) + parallel image fetch (3s) + verify (16s) + catalogue load stays under the route's 60s limit. */
+export const SHORTLIST_BUDGET_MS = 30_000;
 export const VERIFY_BUDGET_MS = 16_000;
 const MAX_NAME_CHARS = 90;
 
@@ -125,16 +127,21 @@ export async function runVisualSearch(
   const photoUri = toDataUri(bytes, upload.type);
   const baseOptions = { apiKey: deps.apiKey, timeoutMs: deps.visionTimeoutMs, fetchImpl: deps.fetchImpl };
 
-  // Step 1: shortlist. The model reads the whole eligible catalogue (in batches, capped)
-  // rather than a keyword guess, so a product whose name shares no words with the photo
-  // can still be found. Every label it returns must exist in the batch it was shown.
+  // Step 1: shortlist. The model reads the eligible catalogue in batches, a few at a time, in
+  // catalogue order, so a product whose name shares no words with the photo can still be found.
+  // Every label it returns must exist in the batch it was shown. A failed batch does not discard
+  // candidates already found; only a run where no batch could be read is reported as unavailable.
   const candidates: Product[] = [];
   let modelUsed: string | null = null;
+  let batchesRead = 0;
   const shortlistDeadline = Date.now() + SHORTLIST_BUDGET_MS;
-  for (const batch of shortlistBatches(deps.products)) {
-    const labelled = batch.map((product, index) => ({ label: `P${index + 1}`, product }));
-    const byLabel = new Map(labelled.map((entry) => [entry.label, entry.product]));
-    const listing = labelled.map((entry) => productListLine(entry.product, entry.label)).join("\n");
+  const batches = shortlistBatches(deps.products);
+
+  async function readBatch(batch: Product[]): Promise<{ modelId: string; picked: Product[] } | null> {
+    const byLabel = new Map(batch.map((product, index) => [`P${index + 1}`, product]));
+    const listing = [...byLabel.entries()]
+      .map(([label, product]) => productListLine(product, label))
+      .join("\n");
     const result = await runVisionChain(
       deps.chain,
       (modelId) =>
@@ -155,34 +162,53 @@ export async function runVisualSearch(
         },
       },
     );
-    if (!result.outcome || !result.outcome.ok) return unavailable();
-    modelUsed = result.outcome.modelId;
+    if (!result.outcome || !result.outcome.ok) return null;
     const json = extractJsonObject(result.outcome.text) as { candidates: unknown[] };
+    const picked: Product[] = [];
     for (const raw of json.candidates) {
       if (typeof raw !== "string") continue;
       const product = byLabel.get(raw.trim());
-      if (!product || candidates.some((existing) => existing.id === product.id)) continue;
-      candidates.push(product);
-      if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+      if (product && !picked.some((existing) => existing.id === product.id)) picked.push(product);
     }
-    if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+    return { modelId: result.outcome.modelId, picked };
   }
+
+  for (
+    let start = 0;
+    start < batches.length && candidates.length < MAX_CANDIDATE_PRODUCTS;
+    start += SHORTLIST_CONCURRENCY
+  ) {
+    const group = await Promise.all(batches.slice(start, start + SHORTLIST_CONCURRENCY).map(readBatch));
+    for (const read of group) {
+      if (!read) continue;
+      batchesRead += 1;
+      modelUsed = read.modelId;
+      for (const product of read.picked) {
+        if (candidates.some((existing) => existing.id === product.id)) continue;
+        candidates.push(product);
+        if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+      }
+    }
+  }
+  if (batchesRead === 0) return unavailable();
   if (candidates.length === 0) return noMatch(modelUsed);
 
-  // Step 3: fetch candidate images from the allowed storage host only.
-  const labelled: { label: string; product: Product; image: { bytes: Uint8Array; type: UploadImageType } }[] =
-    [];
-  // Each product contributes its primary and up to one more gallery image, so a product
-  // seen from two angles is not judged from a single photo. Labels map back to the product.
+  // Step 3: fetch candidate gallery images (allowed storage host only), in parallel.
+  // Each product contributes up to two gallery images so a product seen from two angles is not
+  // judged from one photo. Labels map back to the product.
+  const wanted: { product: Product; url: string }[] = [];
   for (const product of candidates) {
-    if (labelled.length >= MAX_CANDIDATE_IMAGES) break;
     for (const url of galleryImagesOf(product).slice(0, MAX_IMAGES_PER_CANDIDATE)) {
-      if (labelled.length >= MAX_CANDIDATE_IMAGES) break;
-      const image = await deps.fetchCandidateImage(url);
-      if (!image) continue;
-      labelled.push({ label: CANDIDATE_LABELS[labelled.length], product, image });
+      if (wanted.length < MAX_CANDIDATE_IMAGES) wanted.push({ product, url });
     }
   }
+  const fetched = await Promise.all(wanted.map(({ url }) => deps.fetchCandidateImage(url)));
+  const labelled: { label: string; product: Product; image: { bytes: Uint8Array; type: UploadImageType } }[] =
+    [];
+  fetched.forEach((image, index) => {
+    if (!image) return;
+    labelled.push({ label: CANDIDATE_LABELS[labelled.length], product: wanted[index].product, image });
+  });
   if (labelled.length === 0) return noMatch(modelUsed);
 
   // Step 4: verify with the photo plus labelled candidates in one multi-image request.

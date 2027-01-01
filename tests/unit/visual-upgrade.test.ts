@@ -490,11 +490,33 @@ describe("end-to-end pipeline with mocked model and storage", () => {
     expect(labels).toEqual(["C1:", "C2:", "C3:"]);
   });
 
-  it("splits a large catalogue into batches and caps the total read", () => {
-    const big = Array.from({ length: 700 }, (_, i) => product({ id: `b${i}`, name: `Item ${i}` }));
+  it("splits a large catalogue into batches of 120 and caps the total read at 1000", () => {
+    const big = Array.from({ length: 1200 }, (_, i) => product({ id: `b${i}`, name: `Item ${i}` }));
     const batches = shortlistBatches(big);
-    expect(batches.map((b) => b.length)).toEqual([120, 120, 120, 120]);
+    expect(MAX_SHORTLIST_PRODUCTS).toBe(1000);
+    expect(batches).toHaveLength(9);
+    expect(batches.slice(0, 8).every((b) => b.length === 120)).toBe(true);
+    expect(batches[8]).toHaveLength(40);
     expect(batches.flat()).toHaveLength(MAX_SHORTLIST_PRODUCTS);
+  });
+
+  it("keeps candidates from readable batches when a later batch fails", async () => {
+    const wide = Array.from({ length: 130 }, (_, i) =>
+      product({ id: `w${i}`, name: i === 0 ? "Zephyr Lamp 7" : `Filler ${i}` }),
+    );
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const text = String(init?.body ?? "");
+      if (text.includes("Filler 125")) return new Response("", { status: 503 });
+      if (text.includes("Store products")) return chatReply('{"candidates":["P1"]}');
+      return chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same lamp"}]}');
+    });
+    const result = await runVisualSearch(
+      JPEG,
+      deps(fetchImpl as unknown as typeof fetch, { products: wide }),
+    );
+    expect(result.status).toBe("matched");
+    if (result.status !== "matched") return;
+    expect(result.matches[0]).toMatchObject({ id: "w0" });
   });
 
   it("strips control characters and trims long names in the product list line", () => {
