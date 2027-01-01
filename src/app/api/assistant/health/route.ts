@@ -5,6 +5,7 @@ import { getAiSettingsRaw } from "@/lib/ai-profile-server";
 import { getStoreSettings } from "@/lib/store-settings-server";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import { speechRecognitionMode } from "@/lib/speech-to-text";
+import { analyticsSink } from "@/lib/ai-stream";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,6 +84,10 @@ export async function GET(request: Request) {
         freeOnly: engine.freeOnly,
         providers: engine.providers,
         usage: engine.usage,
+        analytics: {
+          writeFailures: analyticsSink.failures,
+          lastErrorName: analyticsSink.lastError,
+        },
       },
       voice: {
         ttsProvider: "fish-audio",

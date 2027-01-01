@@ -10,6 +10,12 @@ import {
   type TaskKind,
 } from "@/lib/ai-adapters";
 import { recordAiUsageEvent } from "@/lib/assistant-analytics";
+import {
+  classifyHttpStatus,
+  decideRetry,
+  recordInBackground,
+  resolveTaskTimeout,
+} from "@/lib/ai-stream";
 
 /**
  * NEXTVO central AI engine.
@@ -92,7 +98,6 @@ const TASK_DAILY_LIMIT: Record<TaskKind, number> = {
 const GLOBAL_DAILY_LIMIT = Number(process.env.AI_DAILY_REQUEST_LIMIT ?? 2000);
 
 const MAX_ATTEMPTS_PER_PROVIDER = 2;
-const BASE_BACKOFF_MS = 400;
 
 /* ----------------------------------------------------------- usage counters */
 
@@ -270,6 +275,7 @@ function sleep(ms: number): Promise<void> {
 export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
   const attempts: AiRunResult["attempts"] = [];
   const startedAll = Date.now();
+  const budgetMs = resolveTaskTimeout(options.task, options.timeoutMs);
 
   const limit = checkLimits(options.task);
   if (limit) {
@@ -338,7 +344,7 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
       model,
       temperature: options.temperature,
       maxTokens: options.maxTokens,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: budgetMs,
       jsonSchema: options.jsonSchema,
     };
 
@@ -359,7 +365,9 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
 
       // Durable usage row per real provider attempt (migration 013). Written
       // best-effort: a logging failure must never stop NEZUKO from answering.
-      await recordAiUsageEvent({
+      // Off the critical path: the reply never waits on analytics, and any
+      // failure is counted rather than becoming an unhandled rejection.
+      recordInBackground(() => recordAiUsageEvent({
         surface: options.surface ?? "storefront",
         agent: options.agent ?? "nezuko",
         task: options.task,
@@ -373,7 +381,7 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
         completionTokens: result.ok ? (result.usage?.completionTokens ?? null) : null,
         totalTokens: result.ok ? (result.usage?.totalTokens ?? null) : null,
         requestId: options.requestId ?? null,
-      });
+      }));
 
       if (result.ok) {
         entry.consecutiveFailures = 0;
@@ -398,9 +406,15 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
 
       // Only retry when the provider said the failure was transient, and only
       // once more. A 401 or 404 will never succeed on retry.
-      if (!result.retryable || attempt === MAX_ATTEMPTS_PER_PROVIDER) break;
-      const wait = result.retryAfterMs ?? BASE_BACKOFF_MS * attempt;
-      await sleep(Math.min(wait, 2_500));
+      const decision = decideRetry({
+        kind: result.retryable ? classifyHttpStatus(result.status ?? 0) : "bad_request",
+        attempt,
+        maxAttempts: MAX_ATTEMPTS_PER_PROVIDER,
+        retryAfterMs: result.retryAfterMs ?? null,
+        remainingBudgetMs: budgetMs - (Date.now() - startedAll),
+      });
+      if (!decision.retry) break;
+      await sleep(decision.waitMs);
     }
   }
 
