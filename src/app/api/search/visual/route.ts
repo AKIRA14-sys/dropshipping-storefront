@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCatalog } from "@/lib/products";
+import type { Product } from "@/types/product";
+import { embedImages, siglipConfigFromEnv } from "@/lib/siglip-client";
+import { searchEmbeddings } from "@/lib/image-embedding-store";
 import { fetchStorageImage } from "@/lib/supabase-storage";
 import { runVisualSearch } from "@/lib/visual-search-pipeline";
 import { MAX_UPLOAD_BYTES } from "@/lib/visual-upload";
@@ -31,6 +34,31 @@ function rateLimited(request: Request): boolean {
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
+}
+
+/**
+ * Embedding shortlist: SigLIP 2 embeds the customer photo, pgvector returns the nearest catalogue
+ * images, and only products in the eligible catalogue are kept. Returns null when embeddings are
+ * not configured or the index has no answer, so the vision shortlist runs instead.
+ */
+async function embeddingShortlist(
+  photo: Uint8Array,
+  type: "jpeg" | "png" | "webp",
+  products: Product[],
+): Promise<Product[] | null> {
+  const config = siglipConfigFromEnv();
+  if (!config) return null;
+  const embedded = await embedImages(config, [{ bytes: photo, type }]);
+  if (!embedded.ok) return null;
+  const search = await searchEmbeddings(embedded.vectors[0], 12);
+  if (!search.ok) return null;
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const picked: Product[] = [];
+  for (const match of search.matches) {
+    const product = byId.get(match.productId);
+    if (product && !picked.includes(product)) picked.push(product);
+  }
+  return picked.length > 0 ? picked : null;
 }
 
 function fetchCandidateImage(url: string) {
@@ -97,6 +125,7 @@ export async function POST(request: Request) {
       chain,
       products: catalog.products,
       fetchCandidateImage,
+      embeddingShortlist: (photo, type) => embeddingShortlist(photo, type, catalog.products),
     });
     const status = result.status === "invalid" ? 400 : 200;
     return json(result, status);

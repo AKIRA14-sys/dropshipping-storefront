@@ -538,6 +538,49 @@ describe("end-to-end pipeline with mocked model and storage", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("uses the embedding shortlist and skips the vision shortlist when it finds products", async () => {
+    const embeddingShortlist = vi.fn(async () => [products[0]]);
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same bag"}]}'),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { embeddingShortlist }));
+    expect(embeddingShortlist).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1); // verify only, no vision shortlist call
+    expect(result).toMatchObject({
+      status: "matched",
+      modelUsed: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    });
+  });
+
+  it("falls back to the vision shortlist when the embedding shortlist returns nothing", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1"]}'))
+      .mockResolvedValueOnce(chatReply('{"matches":[]}'));
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { embeddingShortlist: async () => null }));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe("no-match");
+  });
+
+  it("falls back to the vision shortlist when the embedding shortlist throws", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1"]}'))
+      .mockResolvedValueOnce(chatReply('{"matches":[]}'));
+    const result = await runVisualSearch(
+      JPEG,
+      deps(fetchImpl, {
+        embeddingShortlist: async () => {
+          throw new Error("service down");
+        },
+      }),
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe("no-match");
+  });
+
   it("rejects an invalid upload before any network call", async () => {
     const fetchImpl = vi.fn();
     const result = await runVisualSearch(new TextEncoder().encode("not an image"), deps(fetchImpl));

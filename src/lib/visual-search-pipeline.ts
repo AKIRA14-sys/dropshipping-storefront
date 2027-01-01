@@ -10,6 +10,7 @@
 import { productDisplayPrice } from "@/lib/catalog-helpers";
 import { checkUpload, UPLOAD_MIME, type UploadImageType } from "@/lib/visual-upload";
 import { buildVisionRequest, extractJsonObject, validateVerification } from "@/lib/visual-model";
+import { SIGLIP_MODEL_ID } from "@/lib/siglip-client";
 import { runVisionChain, type VisionChainEntry } from "@/lib/visual-vision";
 import type { Product } from "@/types/product";
 
@@ -25,6 +26,12 @@ export interface VisualSearchDeps {
   chain: VisionChainEntry[];
   /** Products eligible for recognition. Must come from the active catalogue query. */
   products: Product[];
+  /**
+   * Optional embedding shortlist (SigLIP 2 over pgvector). Returns eligible products ordered by
+   * similarity, or null/empty to fall back to the vision-model shortlist. Its output is still
+   * verified by the vision model before anything is shown.
+   */
+  embeddingShortlist?: (bytes: Uint8Array, type: UploadImageType) => Promise<Product[] | null>;
   /** Fetch one candidate image. Must return null for anything outside the allowed storage host. */
   fetchCandidateImage: (url: string) => Promise<{ bytes: Uint8Array; type: UploadImageType } | null>;
   fetchImpl?: typeof fetch;
@@ -137,6 +144,19 @@ export async function runVisualSearch(
   const shortlistDeadline = Date.now() + SHORTLIST_BUDGET_MS;
   const batches = shortlistBatches(deps.products);
 
+  // Embedding shortlist first, when configured. An empty or failed result falls through to vision.
+  const embedded = deps.embeddingShortlist
+    ? await deps.embeddingShortlist(bytes, upload.type).catch(() => null)
+    : null;
+  const embeddingHit = Array.isArray(embedded) && embedded.length > 0;
+  if (embedded && embeddingHit) {
+    for (const product of embedded) {
+      if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+      if (!candidates.some((existing) => existing.id === product.id)) candidates.push(product);
+    }
+    modelUsed = SIGLIP_MODEL_ID;
+  }
+
   async function readBatch(batch: Product[]): Promise<{ modelId: string; picked: Product[] } | null> {
     const byLabel = new Map(batch.map((product, index) => [`P${index + 1}`, product]));
     const listing = [...byLabel.entries()]
@@ -175,7 +195,7 @@ export async function runVisualSearch(
 
   for (
     let start = 0;
-    start < batches.length && candidates.length < MAX_CANDIDATE_PRODUCTS;
+    !embeddingHit && start < batches.length && candidates.length < MAX_CANDIDATE_PRODUCTS;
     start += SHORTLIST_CONCURRENCY
   ) {
     const group = await Promise.all(batches.slice(start, start + SHORTLIST_CONCURRENCY).map(readBatch));
@@ -190,7 +210,7 @@ export async function runVisualSearch(
       }
     }
   }
-  if (batchesRead === 0) return unavailable();
+  if (!embeddingHit && batchesRead === 0) return unavailable();
   if (candidates.length === 0) return noMatch(modelUsed);
 
   // Step 3: fetch candidate gallery images (allowed storage host only), in parallel.
