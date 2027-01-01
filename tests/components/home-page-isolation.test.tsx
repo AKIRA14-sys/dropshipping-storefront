@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getFeaturedProducts: vi.fn(),
   getBestSellers: vi.fn(),
   getNewArrivals: vi.fn(),
+  getProblemSolvingFinds: vi.fn(),
   getStoreSettings: vi.fn(),
   getStoreReviews: vi.fn(),
   getPromoRuntimeState: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("@/lib/products", () => ({
   getBestSellers: mocks.getBestSellers,
   getNewArrivals: mocks.getNewArrivals,
   getPromotions: mocks.getPromotions,
+  getProblemSolvingFinds: mocks.getProblemSolvingFinds,
 }));
 vi.mock("@/lib/categories", () => ({ getCategories: mocks.getCategories }));
 vi.mock("@/lib/store-settings-server", () => ({
@@ -108,6 +110,7 @@ describe("homepage stream isolation", () => {
     mocks.getFeaturedProducts.mockRejectedValue(new Error("featured unavailable"));
     mocks.getBestSellers.mockResolvedValue({ products: [product], error: false });
     mocks.getNewArrivals.mockResolvedValue({ products: [], error: false });
+    mocks.getProblemSolvingFinds.mockResolvedValue({ products: [], error: false });
     mocks.getStoreSettings.mockResolvedValue(DEFAULT_STORE_SETTINGS);
     mocks.getStoreReviews.mockResolvedValue([]);
     mocks.getPromoRuntimeState.mockResolvedValue(DEFAULT_PROMO_RUNTIME);

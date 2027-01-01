@@ -17,7 +17,10 @@ import { checkUpload, detectImageType, MAX_UPLOAD_BYTES } from "@/lib/visual-upl
 import {
   galleryImagesOf,
   isAllowedCandidateUrl,
+  MAX_SHORTLIST_PRODUCTS,
+  productListLine,
   runVisualSearch,
+  shortlistBatches,
   type VisualSearchDeps,
 } from "@/lib/visual-search-pipeline";
 import type { Product } from "@/types/product";
@@ -293,6 +296,12 @@ describe("fallback and escalation", () => {
   });
 });
 
+function bodyTexts(fetchImpl: ReturnType<typeof vi.fn>, call: number): string[] {
+  const init = (fetchImpl.mock.calls[call] as unknown[])[1] as RequestInit;
+  const body = JSON.parse(String(init.body)) as { messages: { content: { text?: string }[] }[] };
+  return body.messages[0].content.map((p) => p.text ?? "");
+}
+
 describe("end-to-end pipeline with mocked model and storage", () => {
   const chain = [{ id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", imageSupport: true }];
   const products = [
@@ -318,7 +327,7 @@ describe("end-to-end pipeline with mocked model and storage", () => {
   it("returns real catalogue data for a verified match, ignoring model-supplied prices and IDs", async () => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(chatReply('{"keywords":["leather","handbag"]}'))
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1","P3"]}'))
       .mockResolvedValueOnce(
         chatReply(
           JSON.stringify({
@@ -340,7 +349,7 @@ describe("end-to-end pipeline with mocked model and storage", () => {
   it("sends the customer photo and labelled candidate images in one multi-image request", async () => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(chatReply('{"keywords":["handbag"]}'))
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1","P3"]}'))
       .mockResolvedValueOnce(chatReply('{"matches":[]}'));
     await runVisualSearch(JPEG, deps(fetchImpl));
     const verifyBody = JSON.parse(
@@ -360,7 +369,7 @@ describe("end-to-end pipeline with mocked model and storage", () => {
   it("shows no-match when verification finds nothing confident, with the required wording", async () => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(chatReply('{"keywords":["handbag"]}'))
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1","P3"]}'))
       .mockResolvedValueOnce(
         chatReply('{"matches":[{"product_id":"C1","confidence":0.2,"reason":"unsure"}]}'),
       );
@@ -371,8 +380,8 @@ describe("end-to-end pipeline with mocked model and storage", () => {
     });
   });
 
-  it("returns no-match when the photo describes nothing in the catalogue", async () => {
-    const fetchImpl = vi.fn().mockResolvedValueOnce(chatReply('{"keywords":["spaceship"]}'));
+  it("returns no-match when the shortlist finds nothing in the catalogue", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(chatReply('{"candidates":[]}'));
     const result = await runVisualSearch(JPEG, deps(fetchImpl));
     expect(result.status).toBe("no-match");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -382,6 +391,151 @@ describe("end-to-end pipeline with mocked model and storage", () => {
     const fetchImpl = vi.fn(async () => new Response("", { status: 503 }));
     const result = await runVisualSearch(JPEG, deps(fetchImpl));
     expect(result).toMatchObject({ status: "unavailable", fallback: "dhash", matches: [] });
+  });
+
+  it("verifies a product through its second gallery image when the first cannot be fetched", async () => {
+    const multi = product({
+      id: "multi",
+      name: "Leather Handbag Gallery",
+      image_url: `${SUPABASE}/storage/v1/object/public/p/first.jpg`,
+      images: [
+        {
+          id: "i1",
+          image_url: `${SUPABASE}/storage/v1/object/public/p/first.jpg`,
+          alt_text: "a",
+          sort_order: 0,
+        },
+        {
+          id: "i2",
+          image_url: `${SUPABASE}/storage/v1/object/public/p/second.jpg`,
+          alt_text: "b",
+          sort_order: 1,
+        },
+      ] as Product["images"],
+    } as Partial<Product> & { id: string; name: string });
+    const fetchCandidateImage = vi.fn(async (url: string) =>
+      url.endsWith("first.jpg") ? null : { bytes: PNG, type: "png" as const },
+    );
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1","P3"]}'))
+      .mockResolvedValueOnce(
+        chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same bag"}]}'),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { products: [multi], fetchCandidateImage }));
+    expect(result.status).toBe("matched");
+    expect(fetchCandidateImage).toHaveBeenCalledWith(`${SUPABASE}/storage/v1/object/public/p/second.jpg`);
+    const verifyBody = JSON.parse(
+      String(
+        (fetchImpl.mock.calls[1] as unknown[])[1] &&
+          ((fetchImpl.mock.calls[1] as unknown[])[1] as RequestInit).body,
+      ),
+    );
+    const imageParts = (verifyBody.messages[0].content as { type: string }[]).filter(
+      (p) => p.type === "image_url",
+    );
+    // Customer photo plus exactly one candidate image (the fetchable second one).
+    expect(imageParts).toHaveLength(2);
+  });
+
+  it("reports a product once when two labels show it, at its best confidence", async () => {
+    const multi = product({
+      id: "dup",
+      name: "Leather Handbag Pair",
+      image_url: `${SUPABASE}/storage/v1/object/public/p/a.jpg`,
+      images: [
+        { id: "i1", image_url: `${SUPABASE}/storage/v1/object/public/p/a.jpg`, alt_text: "a", sort_order: 0 },
+        { id: "i2", image_url: `${SUPABASE}/storage/v1/object/public/p/b.jpg`, alt_text: "b", sort_order: 1 },
+      ] as Product["images"],
+    } as Partial<Product> & { id: string; name: string });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1","P3"]}'))
+      .mockResolvedValueOnce(
+        chatReply(
+          '{"matches":[{"product_id":"C1","confidence":0.7,"reason":"front"},{"product_id":"C2","confidence":0.95,"reason":"side"}]}',
+        ),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { products: [multi] }));
+    expect(result.status).toBe("matched");
+    if (result.status !== "matched") return;
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({ id: "dup", confidence: 0.95 });
+  });
+
+  it("finds a product whose name shares no words with the photo description, by reading the catalogue", async () => {
+    const odd = product({ id: "odd", name: "Zephyr Lamp 7", category_name: "Lighting" });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P1"]}'))
+      .mockResolvedValueOnce(
+        chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same lamp"}]}'),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { products: [odd] }));
+    expect(result.status).toBe("matched");
+    if (result.status !== "matched") return;
+    expect(result.matches[0]).toMatchObject({ id: "odd" });
+    const shortlistText = bodyTexts(fetchImpl, 0).join("\n");
+    expect(shortlistText).toContain("P1: Zephyr Lamp 7 | Lighting");
+  });
+
+  it("ignores shortlist labels that were not shown, and verifies at most three products", async () => {
+    const many = Array.from({ length: 5 }, (_, i) => product({ id: `p${i}`, name: `Item ${i}` }));
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"candidates":["P9","P1","P2","P3","P4","P5"]}'))
+      .mockResolvedValueOnce(chatReply('{"matches":[]}'));
+    await runVisualSearch(JPEG, deps(fetchImpl, { products: many }));
+    const labels = bodyTexts(fetchImpl, 1).filter((t) => /^C\d:$/.test(t));
+    expect(labels).toEqual(["C1:", "C2:", "C3:"]);
+  });
+
+  it("splits a large catalogue into batches of 120 and caps the total read at 1000", () => {
+    const big = Array.from({ length: 1200 }, (_, i) => product({ id: `b${i}`, name: `Item ${i}` }));
+    const batches = shortlistBatches(big);
+    expect(MAX_SHORTLIST_PRODUCTS).toBe(1000);
+    expect(batches).toHaveLength(9);
+    expect(batches.slice(0, 8).every((b) => b.length === 120)).toBe(true);
+    expect(batches[8]).toHaveLength(40);
+    expect(batches.flat()).toHaveLength(MAX_SHORTLIST_PRODUCTS);
+  });
+
+  it("keeps candidates from readable batches when a later batch fails", async () => {
+    const wide = Array.from({ length: 130 }, (_, i) =>
+      product({ id: `w${i}`, name: i === 0 ? "Zephyr Lamp 7" : `Filler ${i}` }),
+    );
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const text = String(init?.body ?? "");
+      if (text.includes("Filler 125")) return new Response("", { status: 503 });
+      if (text.includes("Store products")) return chatReply('{"candidates":["P1"]}');
+      return chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same lamp"}]}');
+    });
+    const result = await runVisualSearch(
+      JPEG,
+      deps(fetchImpl as unknown as typeof fetch, { products: wide }),
+    );
+    expect(result.status).toBe("matched");
+    if (result.status !== "matched") return;
+    expect(result.matches[0]).toMatchObject({ id: "w0" });
+  });
+
+  it("strips control characters and trims long names in the product list line", () => {
+    const line = productListLine(product({ id: "x", name: `Bad\u0007Name ${"a".repeat(200)}` }), "P7");
+    expect(line.startsWith("P7: Bad Name ")).toBe(true);
+    expect(line.length).toBeLessThan(120);
+    expect([...line].some((ch) => ch.charCodeAt(0) < 32)).toBe(false);
+  });
+
+  it("does not start a vision attempt after the deadline has passed", async () => {
+    const fetchImpl = vi.fn(async () => chatReply("{}"));
+    const result = await runVisionChain(
+      [{ id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", imageSupport: true }],
+      () => ({}),
+      { apiKey: "k", fetchImpl, deadline: Date.now() - 1, accept: () => true },
+    );
+    expect(result.outcome).toBeNull();
+    expect(result.attempts[0]).toMatchObject({ ok: false, reason: "timeout" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid upload before any network call", async () => {

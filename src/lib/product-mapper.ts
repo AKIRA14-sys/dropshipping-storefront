@@ -1,8 +1,7 @@
+import { readProblemSolvingFields } from "@/lib/problem-solving";
+import { readProductVideoFields } from "@/lib/product-video";
 import { kebabCaseCategorySlug } from "@/data/categories";
-import {
-  isInvalidPreorderRow,
-  readPreorderInfoFromRow,
-} from "@/lib/preorder-contract";
+import { isInvalidPreorderRow, readPreorderInfoFromRow } from "@/lib/preorder-contract";
 import type {
   Product,
   ProductAttributes,
@@ -234,6 +233,8 @@ export function mapProduct(
     : [];
 
   const fulfilment = readPreorderInfoFromRow(row);
+  const problemSolving = readProblemSolvingFields(row);
+  const video = readProductVideoFields(row);
   if (isInvalidPreorderRow(row)) {
     return hideProduct(row, "pre-order configuration is invalid");
   }
@@ -264,6 +265,8 @@ export function mapProduct(
     ...(opts?.variantsUnverified ? { variantsUnverified: true } : {}),
     // The mapper is the only place raw fulfilment rows become Product data.
     fulfilment,
+    ...problemSolving,
+    ...video,
     attributes: rawAttributes,
     search_terms: rawSearchTerms,
     featured: row.featured === true,

@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
-import { ChevronLeft, ChevronRight, ImageOff, Maximize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImageOff, Maximize2, Play, X } from "lucide-react";
+import { productVideoMime } from "@/lib/product-video";
 import { isOptimizableImageSrc } from "@/lib/utils";
 import {
   matchColourImage,
@@ -32,6 +33,15 @@ export function ProductGallery({ product }: { product: Product }) {
   const leavingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const image = images[Math.min(activeIndex, Math.max(images.length - 1, 0))];
   const imageCount = images.length;
+  // One optional demonstration video joins the gallery as an extra slot. It is only
+  // offered for an approved, host-checked, supported file, and is never autoplayed.
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoSrc = product.product_video_url ?? null;
+  const videoMime = videoSrc ? productVideoMime(videoSrc) : null;
+  const video = videoSrc && videoMime && !videoFailed ? { src: videoSrc, mime: videoMime } : null;
+  const videoPoster = product.product_video_poster_url ?? null;
+  const videoTitle = product.product_video_title || `${product.name} demonstration`;
 
   /**
    * Crossfade navigation: the outgoing frame fades/scales away over the
@@ -40,6 +50,7 @@ export function ProductGallery({ product }: { product: Product }) {
    */
   const showImage = useCallback(
     (index: number) => {
+      setVideoOpen(false);
       if (imageCount === 0) return;
       const next = ((index % imageCount) + imageCount) % imageCount;
       if (next === activeIndex) return;
@@ -131,6 +142,80 @@ export function ProductGallery({ product }: { product: Product }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zoomOpen, imageCount, activeIndex, showImage]);
 
+  const thumbnailCount = imageCount + (video ? 1 : 0);
+  const thumbnails = (
+    <div className="gallery-thumbnails" aria-label="Product images and video">
+      {images.map((item, index) => (
+        <button
+          key={item.id}
+          type="button"
+          className={!videoOpen && index === activeIndex ? "active" : ""}
+          aria-label={`Show image ${index + 1}: ${item.alt_text}`}
+          aria-pressed={!videoOpen && index === activeIndex}
+          onClick={() => showImage(index)}
+        >
+          <Image
+            src={item.image_url}
+            alt=""
+            fill
+            sizes="80px"
+            unoptimized={!isOptimizableImageSrc(item.image_url)}
+          />
+        </button>
+      ))}
+      {video && (
+        <button
+          type="button"
+          className={`gallery-video-thumb${videoOpen ? " active" : ""}`}
+          aria-label="Play product demonstration video"
+          aria-pressed={videoOpen}
+          onClick={() => setVideoOpen(true)}
+        >
+          {videoPoster ? (
+            <Image
+              src={videoPoster}
+              alt=""
+              fill
+              sizes="80px"
+              unoptimized={!isOptimizableImageSrc(videoPoster)}
+            />
+          ) : null}
+          <Play size={18} aria-hidden="true" />
+          <span className="sr-only">Video</span>
+        </button>
+      )}
+    </div>
+  );
+
+  // With no photos, the video is the gallery's only slot, so it shows by default.
+  if (video && (videoOpen || !image)) {
+    return (
+      <div className="product-gallery">
+        <div className="detail-image detail-video-frame">
+          <video
+            key={video.src}
+            className="detail-product-video"
+            controls
+            playsInline
+            preload="none"
+            poster={videoPoster ?? undefined}
+            aria-label={videoTitle}
+            onError={() => setVideoFailed(true)}
+          >
+            <source src={video.src} type={video.mime} />
+            Your browser does not support this video.
+          </video>
+        </div>
+        {thumbnailCount > 1 && thumbnails}
+        {image && (
+          <button type="button" className="gallery-back-to-photos" onClick={() => setVideoOpen(false)}>
+            Back to photos
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (!image) {
     return (
       <div
@@ -191,28 +276,7 @@ export function ProductGallery({ product }: { product: Product }) {
           </div>
         )}
       </div>
-      {imageCount > 1 && (
-        <div className="gallery-thumbnails" aria-label="Product images">
-          {images.map((item, index) => (
-            <button
-              key={item.id}
-              type="button"
-              className={index === activeIndex ? "active" : ""}
-              aria-label={`Show image ${index + 1}: ${item.alt_text}`}
-              aria-pressed={index === activeIndex}
-              onClick={() => showImage(index)}
-            >
-              <Image
-                src={item.image_url}
-                alt=""
-                fill
-                sizes="80px"
-                unoptimized={!isOptimizableImageSrc(item.image_url)}
-              />
-            </button>
-          ))}
-        </div>
-      )}
+      {thumbnailCount > 1 && thumbnails}
       {zoomOpen && (
         <div
           className="gallery-lightbox"

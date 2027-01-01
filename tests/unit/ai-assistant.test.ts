@@ -46,7 +46,8 @@ describe("NEZUKO birthday handling", () => {
   });
 
   it("builds a seven-day credit window around the birthday", () => {
-    const window = birthdayCreditWindow(10, 15);
+    // Pin the reference date: the window belongs to the year of `today`, so the test must not depend on the clock.
+    const window = birthdayCreditWindow(10, 15, new Date(2026, 8, 1));
     expect(window.validFrom).toBe("2026-10-12");
     expect(window.validUntil).toBe("2026-10-18");
   });

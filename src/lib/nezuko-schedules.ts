@@ -64,6 +64,7 @@ function isValidTimezone(timezone: string): boolean {
 
 export function validateSchedule(
   input: NezukoScheduleInput,
+  now: number = Date.now(),
 ): { ok: true; value: NezukoScheduleInput } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   const title = (input.title ?? "").trim();
@@ -75,7 +76,7 @@ export function validateSchedule(
 
   const runsAt = Date.parse(input.runsAt ?? "");
   if (!Number.isFinite(runsAt)) errors.push("A valid date and time is required.");
-  else if (runsAt < Date.now() - 60_000) errors.push("The date and time must be in the future.");
+  else if (runsAt < now - 60_000) errors.push("The date and time must be in the future.");
 
   if (input.endAt) {
     const end = Date.parse(input.endAt);

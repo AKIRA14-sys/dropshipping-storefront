@@ -6,6 +6,7 @@ import {
   getFeaturedProducts,
   getNewArrivals,
   getPromotions,
+  getProblemSolvingFinds,
   type CatalogResult,
   type CatalogState,
   type ProductsStreamResult,
@@ -18,6 +19,7 @@ import { FirstOrdersBanner } from "@/components/home/FirstOrdersBanner";
 import { Categories } from "@/components/home/Categories";
 import { FeaturedProducts } from "@/components/home/FeaturedProducts";
 import { ProductCollectionSection } from "@/components/home/ProductCollectionSection";
+import { ProblemSolvingSection } from "@/components/home/ProblemSolvingSection";
 import { Promotions } from "@/components/home/Promotions";
 import { DepartmentSpotlight } from "@/components/home/DepartmentSpotlight";
 import { IbadanTrustSection } from "@/components/home/IbadanTrustSection";
@@ -38,6 +40,7 @@ export default async function HomePage() {
     arrivalsResult,
     storeSettings,
     reviews,
+    problemSolvingResult,
   ] = await Promise.all([
     getCatalog().catch(() => unavailableCatalog),
     getCategories().catch(() => ({ categories: [], error: true })),
@@ -47,6 +50,7 @@ export default async function HomePage() {
     getNewArrivals(8).catch(() => failedProducts),
     getStoreSettings().catch(() => DEFAULT_STORE_SETTINGS),
     getStoreReviews().catch(() => DEFAULT_STORE_REVIEWS),
+    getProblemSolvingFinds({ limit: 8 }).catch(() => failedProducts),
   ]);
   const categories = categoriesResult.categories;
   const promotions = promotionsResult.promotions;
@@ -124,6 +128,9 @@ export default async function HomePage() {
           linkLabel="View all best sellers"
           state={bestSellerState}
         />
+      </ScrollReveal>
+      <ScrollReveal>
+        <ProblemSolvingSection products={problemSolvingResult.products} error={problemSolvingResult.error} />
       </ScrollReveal>
       <ScrollReveal>
         <DepartmentSpotlight categories={categories} products={catalog.products} />

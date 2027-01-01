@@ -16,6 +16,8 @@ export interface VisionRequestOptions {
   model: string;
   instruction: string;
   images: VisionImageInput[];
+  /** Optional text placed after the images, e.g. a numbered product list. */
+  extraText?: string;
   maxTokens: number;
   /** Nemotron Omni reasons by default; the visual task does not need it. */
   disableThinking: boolean;
@@ -31,6 +33,7 @@ export function buildVisionRequest(options: VisionRequestOptions) {
     content.push({ type: "text", text: `${image.label}:` });
     content.push({ type: "image_url", image_url: { url: image.dataUri } });
   }
+  if (options.extraText) content.push({ type: "text", text: options.extraText });
   content.push({ type: "text", text: options.instruction });
   const body: Record<string, unknown> = {
     model: options.model,

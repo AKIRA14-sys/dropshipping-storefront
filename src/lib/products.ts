@@ -4,6 +4,7 @@ import { kebabCaseCategorySlug } from "@/data/categories";
 import type { StorePromotion } from "@/components/home/Promotions";
 import { isProductOnSale } from "@/lib/catalog-helpers";
 import { mapProduct } from "@/lib/product-mapper";
+import { filterProblemSolvingProducts, type ProblemSolvingSubcategorySlug } from "@/lib/problem-solving";
 import { matchesProductSearch } from "@/lib/product-search";
 import {
   hasRequiredPreorderContract,
@@ -72,10 +73,52 @@ async function syncPreOrderState(): Promise<PreorderSelectState> {
   };
 }
 
+/**
+ * Problem-Solving and video columns are optional Admin additions. They ride along while
+ * the shared DB has them. A missing-column error disables only that group, and the group
+ * is re-tried after CLASSIFICATION_RETRY_MS so a later migration is picked up without a
+ * restart. While disabled, products read as not classified and no video is shown.
+ */
+const PROBLEM_SOLVING_COLUMNS = "is_problem_solving, problem_solving_subcategory_slug";
+const VIDEO_COLUMNS =
+  "product_video_url, product_video_poster_url, product_video_title, product_video_approved";
+const CLASSIFICATION_RETRY_MS = 10 * 60_000;
+type ClassificationGroup = "problemSolving" | "video";
+const classificationDisabledAt: Partial<Record<ClassificationGroup, number>> = {};
+
+function classificationEnabled(group: ClassificationGroup): boolean {
+  const disabledAt = classificationDisabledAt[group];
+  if (disabledAt === undefined) return true;
+  if (Date.now() - disabledAt >= CLASSIFICATION_RETRY_MS) {
+    delete classificationDisabledAt[group];
+    return true;
+  }
+  return false;
+}
+
+/** Null unless the error names a classification column and reports it missing. */
+export function classificationGroupForError(error: {
+  message?: string;
+  code?: string;
+}): ClassificationGroup | null {
+  const message = error.message ?? "";
+  const missing =
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /does not exist|could not find|schema cache/i.test(message);
+  if (!missing) return null;
+  if (/is_problem_solving|problem_solving_subcategory_slug/i.test(message)) return "problemSolving";
+  if (/product_video_/i.test(message)) return "video";
+  return null;
+}
+
 function baseColumns(state: PreorderSelectState): string {
-  if (state.typeOnly) return BASE_COLUMNS + ", fulfilment_type";
-  if (state.selectEnabled) return BASE_COLUMNS + ", " + PRE_ORDER_PRODUCT_COLUMNS;
-  return BASE_COLUMNS;
+  let columns = BASE_COLUMNS;
+  if (state.typeOnly) columns += ", fulfilment_type";
+  else if (state.selectEnabled) columns += ", " + PRE_ORDER_PRODUCT_COLUMNS;
+  if (classificationEnabled("problemSolving")) columns += ", " + PROBLEM_SOLVING_COLUMNS;
+  if (classificationEnabled("video")) columns += ", " + VIDEO_COLUMNS;
+  return columns;
 }
 
 function requiredPreOrderColumns(state: PreorderSelectState): string[] {
@@ -186,6 +229,13 @@ export async function selectWithVariantOptions<T>(
       };
     }
     lastError = result.error;
+    // Classification columns are optional: drop only the group that is missing and retry.
+    const classificationGroup = classificationGroupForError(result.error);
+    if (classificationGroup && classificationEnabled(classificationGroup)) {
+      classificationDisabledAt[classificationGroup] = Date.now();
+      rungs = buildSelectRungs(selectState);
+      continue;
+    }
     // Subcategory is optional for storefront visibility. If its relationship
     // or permissions fail, retry the same verified product/variant select
     // without that embed instead of failing the whole catalogue.
@@ -253,13 +303,54 @@ export async function selectWithVariantOptions<T>(
   };
 }
 
+/**
+ * Problem-Solving Finds: a targeted, capped query. It filters in the database, so the
+ * homepage never loads the whole catalogue. If the classification columns are not
+ * available, the result is an error (not an empty list), so the page can say so honestly.
+ */
+export const getProblemSolvingFinds = cache(
+  async (
+    options: { limit?: number; subcategorySlug?: string | null } = {},
+  ): Promise<ProductsStreamResult> => {
+    const limit = Math.min(Math.max(Math.floor(options.limit ?? 24), 1), 96);
+    const subcategorySlug = options.subcategorySlug ?? null;
+    const supabase = getSupabaseServerClient();
+    if (!supabase) return { products: [], error: !isSupabaseConfigured() };
+    if (!classificationEnabled("problemSolving")) return { products: [], error: true };
+    const outcome = await selectWithVariantOptions<Record<string, unknown>[]>((select) => {
+      let query = supabase
+        .from("products")
+        .select(select)
+        .eq("active", true)
+        .eq("categories.active", true)
+        .eq("is_problem_solving", true);
+      if (subcategorySlug) query = query.eq("problem_solving_subcategory_slug", subcategorySlug);
+      return query
+        .order("featured", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(limit) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        error: { message?: string; code?: string } | null;
+      }>;
+    });
+    if (outcome.error || !Array.isArray(outcome.data)) {
+      if (outcome.error) console.error("Problem-Solving query failed", outcome.error.code || "unknown");
+      return { products: [], error: true };
+    }
+    return {
+      products: filterProblemSolvingProducts(
+        mapRows(outcome.data, { variantsUnverified: outcome.variantsUnverified }),
+        subcategorySlug as ProblemSolvingSubcategorySlug | null,
+      ),
+      error: false,
+    };
+  },
+);
+
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_MAX_ITEMS = 5000;
 
-export function mapRows(
-  rows: unknown[],
-  opts?: { variantsUnverified?: boolean },
-): Product[] {
+export function mapRows(rows: unknown[], opts?: { variantsUnverified?: boolean }): Product[] {
   const products: Product[] = [];
   let dropped = 0;
   for (const row of rows) {
@@ -539,9 +630,7 @@ export const getOfferProducts = cache(async (limit = 200): Promise<ProductsStrea
     return { products: [], error: true };
   }
   return {
-    products: mapRows(outcome.data).filter(
-      isProductOnSale,
-    ),
+    products: mapRows(outcome.data).filter(isProductOnSale),
     error: false,
   };
 });
@@ -682,10 +771,7 @@ interface SitemapProductRow extends Record<string, unknown> {
   slug?: string;
   created_at?: string;
   updated_at?: string;
-  categories?:
-    | { slug?: string; active?: boolean }
-    | { slug?: string; active?: boolean }[]
-    | null;
+  categories?: { slug?: string; active?: boolean } | { slug?: string; active?: boolean }[] | null;
 }
 
 export async function getSitemapProducts(): Promise<SitemapProductEntry[]> {
