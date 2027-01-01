@@ -18,7 +18,10 @@ import {
 import { runVisionChain, type VisionChainEntry } from "@/lib/visual-vision";
 import type { Product } from "@/types/product";
 
-export const MAX_CANDIDATE_IMAGES = 3;
+/** Products offered to the verifier, and the gallery images sent per product and in total. */
+export const MAX_CANDIDATE_PRODUCTS = 3;
+export const MAX_IMAGES_PER_CANDIDATE = 2;
+export const MAX_CANDIDATE_IMAGES = 6;
 export const MAX_CANDIDATE_IMAGE_BYTES = 3 * 1024 * 1024;
 const CANDIDATE_LABELS = ["C1", "C2", "C3", "C4", "C5", "C6"] as const;
 
@@ -83,7 +86,7 @@ const DESCRIBE_INSTRUCTION =
   'Look at the customer photo of a product. Reply with JSON only: {"keywords":["..."]} listing up to 12 lowercase words naming the product type, colour, material and brand if visible.';
 
 const VERIFY_INSTRUCTION =
-  'The first image is the customer photo. The labelled images are candidate products from the store. Reply with JSON only: {"matches":[{"product_id":"C1","confidence":0.0,"reason":"short reason"}]}. Include only candidates that are clearly the same product; use confidence from 0 to 1. If none match, reply {"matches":[]}.';
+  'The first image is the customer photo. The labelled images are candidate products from the store; two labels may show the same product from different angles. Reply with JSON only: {"matches":[{"product_id":"C1","confidence":0.0,"reason":"short reason"}]}. Include only candidates that are clearly the same product; use confidence from 0 to 1. If none match, reply {"matches":[]}.';
 
 export async function runVisualSearch(
   bytes: Uint8Array,
@@ -120,19 +123,22 @@ export async function runVisualSearch(
   );
 
   // Step 2: candidates from the eligible catalogue (never from the model).
-  const candidates = selectCandidates(keywords, deps.products, MAX_CANDIDATE_IMAGES);
+  const candidates = selectCandidates(keywords, deps.products, MAX_CANDIDATE_PRODUCTS);
   if (candidates.length === 0) return noMatch(describe.outcome.modelId);
 
   // Step 3: fetch candidate images from the allowed storage host only.
   const labelled: { label: string; product: Product; image: { bytes: Uint8Array; type: UploadImageType } }[] =
     [];
+  // Each product contributes its primary and up to one more gallery image, so a product
+  // seen from two angles is not judged from a single photo. Labels map back to the product.
   for (const product of candidates) {
     if (labelled.length >= MAX_CANDIDATE_IMAGES) break;
-    const url = cardImageOf(product);
-    if (!url) continue;
-    const image = await deps.fetchCandidateImage(url);
-    if (!image) continue;
-    labelled.push({ label: CANDIDATE_LABELS[labelled.length], product, image });
+    for (const url of galleryImagesOf(product).slice(0, MAX_IMAGES_PER_CANDIDATE)) {
+      if (labelled.length >= MAX_CANDIDATE_IMAGES) break;
+      const image = await deps.fetchCandidateImage(url);
+      if (!image) continue;
+      labelled.push({ label: CANDIDATE_LABELS[labelled.length], product, image });
+    }
   }
   if (labelled.length === 0) return noMatch(describe.outcome.modelId);
 
@@ -168,9 +174,12 @@ export async function runVisualSearch(
 
   const byLabel = new Map(labelled.map((entry) => [entry.label, entry.product]));
   const matches: VisualMatchCard[] = [];
+  const seenProducts = new Set<string>();
   for (const match of verdict.matches) {
     const product = byLabel.get(match.productId);
-    if (!product) continue;
+    // Several labels can show one product; report it once, at its best confidence.
+    if (!product || seenProducts.has(product.id)) continue;
+    seenProducts.add(product.id);
     matches.push({
       id: product.id,
       slug: product.slug,

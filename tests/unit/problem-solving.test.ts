@@ -167,6 +167,27 @@ describe("Problem-Solving classification", () => {
     ).toBeNull();
   });
 
+  it("detects quoted and schema-cache variants of missing classification columns, not permission errors", () => {
+    expect(
+      classificationGroupForError({
+        code: "42703",
+        message: 'column "problem_solving_subcategory_slug" does not exist',
+      }),
+    ).toBe("problemSolving");
+    expect(
+      classificationGroupForError({
+        code: "PGRST204",
+        message: "Could not find the 'is_problem_solving' column of 'products' in the schema cache",
+      }),
+    ).toBe("problemSolving");
+    expect(
+      classificationGroupForError({
+        code: "42501",
+        message: "permission denied for column is_problem_solving",
+      }),
+    ).toBeNull();
+  });
+
   it("mapRows keeps legacy rows and marked rows together", () => {
     const rows = mapRows([row(), row({ id: "p-2", slug: "x", is_problem_solving: true })]);
     expect(rows).toHaveLength(2);

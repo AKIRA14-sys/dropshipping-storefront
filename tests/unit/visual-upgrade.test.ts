@@ -384,6 +384,76 @@ describe("end-to-end pipeline with mocked model and storage", () => {
     expect(result).toMatchObject({ status: "unavailable", fallback: "dhash", matches: [] });
   });
 
+  it("verifies a product through its second gallery image when the first cannot be fetched", async () => {
+    const multi = product({
+      id: "multi",
+      name: "Leather Handbag Gallery",
+      image_url: `${SUPABASE}/storage/v1/object/public/p/first.jpg`,
+      images: [
+        {
+          id: "i1",
+          image_url: `${SUPABASE}/storage/v1/object/public/p/first.jpg`,
+          alt_text: "a",
+          sort_order: 0,
+        },
+        {
+          id: "i2",
+          image_url: `${SUPABASE}/storage/v1/object/public/p/second.jpg`,
+          alt_text: "b",
+          sort_order: 1,
+        },
+      ] as Product["images"],
+    } as Partial<Product> & { id: string; name: string });
+    const fetchCandidateImage = vi.fn(async (url: string) =>
+      url.endsWith("first.jpg") ? null : { bytes: PNG, type: "png" as const },
+    );
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"keywords":["leather","handbag"]}'))
+      .mockResolvedValueOnce(
+        chatReply('{"matches":[{"product_id":"C1","confidence":0.9,"reason":"same bag"}]}'),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { products: [multi], fetchCandidateImage }));
+    expect(result.status).toBe("matched");
+    expect(fetchCandidateImage).toHaveBeenCalledWith(`${SUPABASE}/storage/v1/object/public/p/second.jpg`);
+    const verifyBody = JSON.parse(
+      String(
+        (fetchImpl.mock.calls[1] as unknown[])[1] &&
+          ((fetchImpl.mock.calls[1] as unknown[])[1] as RequestInit).body,
+      ),
+    );
+    const imageParts = (verifyBody.messages[0].content as { type: string }[]).filter(
+      (p) => p.type === "image_url",
+    );
+    // Customer photo plus exactly one candidate image (the fetchable second one).
+    expect(imageParts).toHaveLength(2);
+  });
+
+  it("reports a product once when two labels show it, at its best confidence", async () => {
+    const multi = product({
+      id: "dup",
+      name: "Leather Handbag Pair",
+      image_url: `${SUPABASE}/storage/v1/object/public/p/a.jpg`,
+      images: [
+        { id: "i1", image_url: `${SUPABASE}/storage/v1/object/public/p/a.jpg`, alt_text: "a", sort_order: 0 },
+        { id: "i2", image_url: `${SUPABASE}/storage/v1/object/public/p/b.jpg`, alt_text: "b", sort_order: 1 },
+      ] as Product["images"],
+    } as Partial<Product> & { id: string; name: string });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(chatReply('{"keywords":["leather","handbag"]}'))
+      .mockResolvedValueOnce(
+        chatReply(
+          '{"matches":[{"product_id":"C1","confidence":0.7,"reason":"front"},{"product_id":"C2","confidence":0.95,"reason":"side"}]}',
+        ),
+      );
+    const result = await runVisualSearch(JPEG, deps(fetchImpl, { products: [multi] }));
+    expect(result.status).toBe("matched");
+    if (result.status !== "matched") return;
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({ id: "dup", confidence: 0.95 });
+  });
+
   it("rejects an invalid upload before any network call", async () => {
     const fetchImpl = vi.fn();
     const result = await runVisualSearch(new TextEncoder().encode("not an image"), deps(fetchImpl));

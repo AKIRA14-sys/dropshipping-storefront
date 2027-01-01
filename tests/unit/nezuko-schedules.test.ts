@@ -9,6 +9,10 @@ import {
   type NezukoScheduleInput,
 } from "@/lib/nezuko-schedules";
 
+// Fixed reference clock: the fixtures are dated 2026-12-25 and must not depend on today's date.
+const NOW = Date.parse("2026-12-01T00:00:00+01:00");
+const validateAt = (input: NezukoScheduleInput) => validateSchedule(input, NOW);
+
 const base: NezukoScheduleInput = {
   kind: "shopping_reminder",
   title: "Black Friday shopping",
@@ -26,27 +30,27 @@ const base: NezukoScheduleInput = {
 describe("NEZUKO schedule validation (Part 12)", () => {
   it("defaults the timezone to Africa/Lagos and accepts a valid schedule", () => {
     expect(DEFAULT_TIMEZONE).toBe("Africa/Lagos");
-    const result = validateSchedule({ ...base, timezone: "" });
+    const result = validateAt({ ...base, timezone: "" });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.timezone).toBe("Africa/Lagos");
   });
 
   it("rejects bad inputs with clear errors", () => {
-    expect(validateSchedule({ ...base, title: "" }).ok).toBe(false);
-    expect(validateSchedule({ ...base, timezone: "Mars/Olympus" }).ok).toBe(false);
-    expect(validateSchedule({ ...base, runsAt: "not-a-date" }).ok).toBe(false);
-    expect(validateSchedule({ ...base, endAt: "2026-12-20T09:00:00+01:00" }).ok).toBe(false);
-    expect(validateSchedule({ ...base, quietHoursStart: "25:99" }).ok).toBe(false);
+    expect(validateAt({ ...base, title: "" }).ok).toBe(false);
+    expect(validateAt({ ...base, timezone: "Mars/Olympus" }).ok).toBe(false);
+    expect(validateAt({ ...base, runsAt: "not-a-date" }).ok).toBe(false);
+    expect(validateAt({ ...base, endAt: "2026-12-20T09:00:00+01:00" }).ok).toBe(false);
+    expect(validateAt({ ...base, quietHoursStart: "25:99" }).ok).toBe(false);
   });
 
   it("requires consent flags for call kinds", () => {
-    const invitation = validateSchedule({ ...base, kind: "call_invitation" });
+    const invitation = validateAt({ ...base, kind: "call_invitation" });
     expect(invitation.ok).toBe(false);
-    const consented = validateSchedule({ ...base, kind: "call_invitation", consentBrowserCall: true });
+    const consented = validateAt({ ...base, kind: "call_invitation", consentBrowserCall: true });
     expect(consented.ok).toBe(true);
-    const outgoing = validateSchedule({ ...base, kind: "outgoing_call", consentOutgoingCall: true });
+    const outgoing = validateAt({ ...base, kind: "outgoing_call", consentOutgoingCall: true });
     expect(outgoing.ok).toBe(true);
-    const noOutgoing = validateSchedule({ ...base, kind: "outgoing_call" });
+    const noOutgoing = validateAt({ ...base, kind: "outgoing_call" });
     expect(noOutgoing.ok).toBe(false);
   });
 });
