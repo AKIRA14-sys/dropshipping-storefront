@@ -1,6 +1,7 @@
 /**
- * Server pipeline for camera photo search: describe the photo, select catalogue candidates,
- * verify candidates against the photo, and return real product records.
+ * Server pipeline for camera photo search: shortlist catalogue candidates with the vision
+ * model (batched, capped), verify them against the customer's photo, and return real product
+ * records.
  *
  * Every product returned comes from the catalogue data passed in, never from model output.
  * The model only chooses among candidate labels (C1..C3); IDs and prices are resolved here.
@@ -8,13 +9,7 @@
 
 import { productDisplayPrice } from "@/lib/catalog-helpers";
 import { checkUpload, UPLOAD_MIME, type UploadImageType } from "@/lib/visual-upload";
-import {
-  buildVisionRequest,
-  extractJsonObject,
-  keywordsFrom,
-  selectCandidates,
-  validateVerification,
-} from "@/lib/visual-model";
+import { buildVisionRequest, extractJsonObject, validateVerification } from "@/lib/visual-model";
 import { runVisionChain, type VisionChainEntry } from "@/lib/visual-vision";
 import type { Product } from "@/types/product";
 
@@ -82,11 +77,44 @@ function toDataUri(bytes: Uint8Array, type: UploadImageType): string {
   return `data:${UPLOAD_MIME[type]};base64,${Buffer.from(bytes).toString("base64")}`;
 }
 
-const DESCRIBE_INSTRUCTION =
-  'Look at the customer photo of a product. Reply with JSON only: {"keywords":["..."]} listing up to 12 lowercase words naming the product type, colour, material and brand if visible.';
+/** Shortlist batches read the catalogue in turn; each batch is one vision call. */
+export const SHORTLIST_BATCH_SIZE = 120;
+export const MAX_SHORTLIST_PRODUCTS = 480;
+/** Time budgets (ms). Worst case: shortlist + 6 image fetches at 3s each + verify stays under the route's 60s limit. */
+export const SHORTLIST_BUDGET_MS = 20_000;
+export const VERIFY_BUDGET_MS = 16_000;
+const MAX_NAME_CHARS = 90;
+
+const SHORTLIST_INSTRUCTION =
+  'The first image is the customer photo. The numbered lines above are store products (name | brand | category). Which labels show the same kind of product as the photo? Reply with JSON only: {"candidates":["P3"]}. Use at most 3 labels, copied exactly from the list. If none fit, reply {"candidates":[]}.';
 
 const VERIFY_INSTRUCTION =
   'The first image is the customer photo. The labelled images are candidate products from the store; two labels may show the same product from different angles. Reply with JSON only: {"matches":[{"product_id":"C1","confidence":0.0,"reason":"short reason"}]}. Include only candidates that are clearly the same product; use confidence from 0 to 1. If none match, reply {"matches":[]}.';
+
+/** One catalogue line for the shortlist prompt. Control characters and long names are trimmed. */
+export function productListLine(product: Product, label: string): string {
+  const clean = (value: string) =>
+    value
+      .split("")
+      .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? " " : ch))
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_NAME_CHARS);
+  const parts = [product.name, product.brand, product.category_name]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map(clean);
+  return `${label}: ${parts.join(" | ")}`;
+}
+
+export function shortlistBatches(products: Product[]): Product[][] {
+  const capped = products.slice(0, MAX_SHORTLIST_PRODUCTS);
+  const batches: Product[][] = [];
+  for (let i = 0; i < capped.length; i += SHORTLIST_BATCH_SIZE) {
+    batches.push(capped.slice(i, i + SHORTLIST_BATCH_SIZE));
+  }
+  return batches;
+}
 
 export async function runVisualSearch(
   bytes: Uint8Array,
@@ -95,36 +123,51 @@ export async function runVisualSearch(
   const upload = checkUpload(bytes);
   if (!upload.ok) return { status: "invalid", matches: [], modelUsed: null, message: upload.reason };
   const photoUri = toDataUri(bytes, upload.type);
-  const common = { apiKey: deps.apiKey, timeoutMs: deps.visionTimeoutMs, fetchImpl: deps.fetchImpl };
+  const baseOptions = { apiKey: deps.apiKey, timeoutMs: deps.visionTimeoutMs, fetchImpl: deps.fetchImpl };
 
-  // Step 1: describe the photo with the first healthy vision model.
-  const describe = await runVisionChain(
-    deps.chain,
-    (modelId) =>
-      buildVisionRequest({
-        model: modelId,
-        instruction: DESCRIBE_INSTRUCTION,
-        images: [{ label: "Customer photo", dataUri: photoUri }],
-        maxTokens: 512,
-        disableThinking: true,
-      }),
-    {
-      ...common,
-      accept: (text) => {
-        const json = extractJsonObject(text) as { keywords?: unknown } | null;
-        return Array.isArray(json?.keywords) && json.keywords.length > 0;
+  // Step 1: shortlist. The model reads the whole eligible catalogue (in batches, capped)
+  // rather than a keyword guess, so a product whose name shares no words with the photo
+  // can still be found. Every label it returns must exist in the batch it was shown.
+  const candidates: Product[] = [];
+  let modelUsed: string | null = null;
+  const shortlistDeadline = Date.now() + SHORTLIST_BUDGET_MS;
+  for (const batch of shortlistBatches(deps.products)) {
+    const labelled = batch.map((product, index) => ({ label: `P${index + 1}`, product }));
+    const byLabel = new Map(labelled.map((entry) => [entry.label, entry.product]));
+    const listing = labelled.map((entry) => productListLine(entry.product, entry.label)).join("\n");
+    const result = await runVisionChain(
+      deps.chain,
+      (modelId) =>
+        buildVisionRequest({
+          model: modelId,
+          instruction: SHORTLIST_INSTRUCTION,
+          images: [{ label: "Customer photo", dataUri: photoUri }],
+          extraText: `Store products:\n${listing}`,
+          maxTokens: 256,
+          disableThinking: true,
+        }),
+      {
+        ...baseOptions,
+        deadline: shortlistDeadline,
+        accept: (text) => {
+          const json = extractJsonObject(text) as { candidates?: unknown } | null;
+          return Array.isArray(json?.candidates);
+        },
       },
-    },
-  );
-  if (!describe.outcome || !describe.outcome.ok) return unavailable();
-  const described = extractJsonObject(describe.outcome.text) as { keywords: unknown[] };
-  const keywords = keywordsFrom(
-    described.keywords.filter((k): k is string => typeof k === "string").join(" "),
-  );
-
-  // Step 2: candidates from the eligible catalogue (never from the model).
-  const candidates = selectCandidates(keywords, deps.products, MAX_CANDIDATE_PRODUCTS);
-  if (candidates.length === 0) return noMatch(describe.outcome.modelId);
+    );
+    if (!result.outcome || !result.outcome.ok) return unavailable();
+    modelUsed = result.outcome.modelId;
+    const json = extractJsonObject(result.outcome.text) as { candidates: unknown[] };
+    for (const raw of json.candidates) {
+      if (typeof raw !== "string") continue;
+      const product = byLabel.get(raw.trim());
+      if (!product || candidates.some((existing) => existing.id === product.id)) continue;
+      candidates.push(product);
+      if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+    }
+    if (candidates.length >= MAX_CANDIDATE_PRODUCTS) break;
+  }
+  if (candidates.length === 0) return noMatch(modelUsed);
 
   // Step 3: fetch candidate images from the allowed storage host only.
   const labelled: { label: string; product: Product; image: { bytes: Uint8Array; type: UploadImageType } }[] =
@@ -140,7 +183,7 @@ export async function runVisualSearch(
       labelled.push({ label: CANDIDATE_LABELS[labelled.length], product, image });
     }
   }
-  if (labelled.length === 0) return noMatch(describe.outcome.modelId);
+  if (labelled.length === 0) return noMatch(modelUsed);
 
   // Step 4: verify with the photo plus labelled candidates in one multi-image request.
   const verify = await runVisionChain(
@@ -160,7 +203,8 @@ export async function runVisualSearch(
         disableThinking: true,
       }),
     {
-      ...common,
+      ...baseOptions,
+      deadline: Date.now() + VERIFY_BUDGET_MS,
       accept: (text) => extractJsonObject(text) !== null,
     },
   );
@@ -194,7 +238,7 @@ export async function runVisualSearch(
   if (matches.length === 0) return noMatch(verify.outcome.modelId);
   return { status: "matched", matches, modelUsed: verify.outcome.modelId, message: "" };
 
-  function noMatch(modelUsed: string): VisualSearchResult {
+  function noMatch(modelUsed: string | null): VisualSearchResult {
     return { status: "no-match", matches: [], modelUsed, message: NO_MATCH_MESSAGE };
   }
   function unavailable(): VisualSearchResult {

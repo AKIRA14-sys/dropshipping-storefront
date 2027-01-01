@@ -83,9 +83,9 @@
 /* Two corner badges (Problem-Solving top-left, Pre-order top-right) are capped at half the
    card width, so they cannot overlap on narrow Android screens; long labels wrap. */
 .product-card-badge {
-  max-width: calc(50% - 12px);
+  max-width: calc(50% - 10px);
   font-size: 0.66rem;
-  padding: 3px 7px;
+  padding: 3px 6px;
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -96,6 +96,8 @@
   left: auto;
   right: 8px;
   text-align: right;
+  /* Keep the short purchase label on one line; only the longer discovery label wraps. */
+  white-space: nowrap;
 }
 .product-card-badge--problem-solving {
   background: #6d28d9;

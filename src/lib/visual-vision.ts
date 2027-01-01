@@ -12,6 +12,7 @@
 
 export const NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 export const VISION_TIMEOUT_MS = 20_000;
+const MIN_ATTEMPT_MS = 1_000;
 
 /** Image-capable models this code knows how to call. Anything else is refused. */
 const IMAGE_CAPABLE_MODELS: Record<string, { family: string }> = {
@@ -125,6 +126,8 @@ export async function runVisionChain(
     apiKey: string;
     accept: (text: string) => boolean;
     timeoutMs?: number;
+    /** Absolute epoch ms. No attempt starts after it, and each attempt is capped to what remains. */
+    deadline?: number;
     fetchImpl?: typeof fetch;
     url?: string;
   },
@@ -135,7 +138,13 @@ export async function runVisionChain(
       attempts.push({ ok: false, modelId: entry.id, latencyMs: 0, reason: "image-unsupported" });
       continue;
     }
-    const outcome = await callVisionModel(entry.id, buildBody(entry.id), options);
+    const remaining = options.deadline === undefined ? Infinity : options.deadline - Date.now();
+    if (remaining < MIN_ATTEMPT_MS) {
+      attempts.push({ ok: false, modelId: entry.id, latencyMs: 0, reason: "timeout" });
+      break;
+    }
+    const timeoutMs = Math.min(options.timeoutMs ?? VISION_TIMEOUT_MS, remaining);
+    const outcome = await callVisionModel(entry.id, buildBody(entry.id), { ...options, timeoutMs });
     attempts.push(outcome);
     if (outcome.ok && options.accept(outcome.text)) return { outcome, attempts };
   }

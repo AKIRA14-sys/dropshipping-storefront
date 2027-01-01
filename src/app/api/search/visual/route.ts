@@ -15,7 +15,7 @@ export const maxDuration = 60;
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT = 12;
-const CANDIDATE_FETCH_TIMEOUT_MS = 5_000;
+const CANDIDATE_FETCH_TIMEOUT_MS = 3_000;
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
 /** Per-instance fixed-window limit. Serverless instances do not share it, so it is a brake, not a quota. */
