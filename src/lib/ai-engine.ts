@@ -2,7 +2,6 @@ import "server-only";
 import {
   ALL_ADAPTERS,
   adapterById,
-  type AdapterRequest,
   type AdapterResult,
   type ChatMessage,
   type ProviderAdapter,
@@ -10,6 +9,25 @@ import {
   type TaskKind,
 } from "@/lib/ai-adapters";
 import { recordAiUsageEvent } from "@/lib/assistant-analytics";
+import {
+  classifyHttpStatus,
+  decideRetry,
+  recordInBackground,
+  resolveTaskTimeout,
+} from "@/lib/ai-stream";
+
+/** Process-local counters for diagnostics. Reset on cold start. */
+const metrics = {
+  fallbacks: 0,
+  streamedReplies: 0,
+  cancelled: 0,
+  timeouts: 0,
+  lastFirstTokenMs: null as number | null,
+};
+
+export function getEngineMetrics(): Readonly<typeof metrics> {
+  return { ...metrics };
+}
 
 /**
  * NEXTVO central AI engine.
@@ -45,6 +63,10 @@ export interface AiRunOptions {
   surface?: "storefront" | "admin" | "system";
   /** Which agent made the call (analytics). */
   agent?: "nezuko" | "zenitsu" | "system";
+  /** Cancels the run at once: no retry and no failover after this fires. */
+  signal?: AbortSignal;
+  /** Receives text as it streams. Only providers with `streaming` send it live. */
+  onDelta?: (text: string) => void;
 }
 
 export interface AiRunResult {
@@ -60,6 +82,10 @@ export interface AiRunResult {
   attempts: { provider: ProviderId; model: string; ok: boolean; reason: string; latencyMs: number }[];
   /** Set when a usage limit stopped the call before any provider was tried. */
   limited?: "daily" | "task";
+  /** True when the caller cancelled the run. */
+  cancelled?: boolean;
+  /** True when any text was delivered through onDelta. */
+  streamed?: boolean;
 }
 
 /* ---------------------------------------------------------------- policies */
@@ -92,7 +118,6 @@ const TASK_DAILY_LIMIT: Record<TaskKind, number> = {
 const GLOBAL_DAILY_LIMIT = Number(process.env.AI_DAILY_REQUEST_LIMIT ?? 2000);
 
 const MAX_ATTEMPTS_PER_PROVIDER = 2;
-const BASE_BACKOFF_MS = 400;
 
 /* ----------------------------------------------------------- usage counters */
 
@@ -206,6 +231,7 @@ export function resetHealth(): void {
 export interface ProviderHealthView {
   id: ProviderId;
   label: string;
+  streaming: boolean;
   configured: boolean;
   paid: boolean;
   keyFingerprint: string | null;
@@ -224,6 +250,7 @@ export function getProviderHealth(): ProviderHealthView[] {
     return {
       id: adapter.id,
       label: adapter.label,
+      streaming: adapter.streaming,
       configured: adapter.isConfigured(),
       paid: adapter.paid,
       keyFingerprint: adapter.fingerprint(),
@@ -270,6 +297,7 @@ function sleep(ms: number): Promise<void> {
 export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
   const attempts: AiRunResult["attempts"] = [];
   const startedAll = Date.now();
+  const budgetMs = resolveTaskTimeout(options.task, options.timeoutMs);
 
   const limit = checkLimits(options.task);
   if (limit) {
@@ -289,7 +317,45 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
     };
   }
 
-  for (const adapter of orderProviders(options.task, options.prefer)) {
+  const cancelledResult = (streamed: boolean): AiRunResult => {
+    metrics.cancelled += 1;
+    return {
+      ok: false,
+      content: null,
+      provider: null,
+      model: null,
+      usage: null,
+      latencyMs: Date.now() - startedAll,
+      reason: "Cancelled.",
+      attempts,
+      cancelled: true,
+      streamed,
+    };
+  };
+  if (options.signal?.aborted) return cancelledResult(false);
+
+  const candidates = orderProviders(options.task, options.prefer);
+
+  // Text reaches the caller as it arrives. Once any text has gone out we never
+  // retry or fail over: a second provider would repeat the answer from the top.
+  let streamedAny = false;
+  let firstTokenAt: number | null = null;
+  const emit = options.onDelta
+    ? (text: string) => {
+        if (!text) return;
+        if (!streamedAny) {
+          streamedAny = true;
+          firstTokenAt = Date.now() - startedAll;
+          metrics.lastFirstTokenMs = firstTokenAt;
+        }
+        options.onDelta?.(text);
+      }
+    : undefined;
+
+  let realCalls = 0;
+  let stop: "none" | "cancelled" | "stream-broken" = "none";
+
+  providers: for (const [index, adapter] of candidates.entries()) {
     if (adapter.paid) {
       attempts.push({
         provider: adapter.id,
@@ -333,22 +399,40 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
       continue;
     }
 
-    const request: AdapterRequest = {
-      messages: options.messages,
-      model,
-      temperature: options.temperature,
-      maxTokens: options.maxTokens,
-      timeoutMs: options.timeoutMs,
-      jsonSchema: options.jsonSchema,
-    };
+    // Fail over quickly: a provider that has a configured successor only gets
+    // part of the remaining budget, so one hung provider cannot use it all.
+    const laterAvailable = candidates
+      .slice(index + 1)
+      .some((candidate) => !candidate.paid && candidate.isConfigured());
 
     const entry = healthOf(adapter.id);
-
     for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_PROVIDER; attempt += 1) {
+      if (options.signal?.aborted) {
+        stop = "cancelled";
+        break providers;
+      }
+      if (attempt === 1 && realCalls > 0) metrics.fallbacks += 1;
+
+      // Each attempt gets what is left of the budget. When a successor exists,
+      // this provider may use only part of it, so a hung provider cannot starve
+      // failover.
+      const remaining = budgetMs - (Date.now() - startedAll);
+      const attemptTimeout = Math.max(1_000, Math.round(laterAvailable ? remaining * 0.65 : remaining));
+
       entry.requests += 1;
       recordUsage(options.task);
+      realCalls += 1;
 
-      const result: AdapterResult = await adapter.call(request);
+      const result: AdapterResult = await adapter.call({
+        messages: options.messages,
+        model,
+        temperature: options.temperature,
+        maxTokens: options.maxTokens,
+        timeoutMs: attemptTimeout,
+        jsonSchema: options.jsonSchema,
+        signal: options.signal,
+        onDelta: emit && adapter.streaming ? emit : undefined,
+      });
       attempts.push({
         provider: adapter.id,
         model: result.ok ? result.model : model,
@@ -357,28 +441,41 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
         latencyMs: result.latencyMs,
       });
 
-      // Durable usage row per real provider attempt (migration 013). Written
-      // best-effort: a logging failure must never stop NEZUKO from answering.
-      await recordAiUsageEvent({
-        surface: options.surface ?? "storefront",
-        agent: options.agent ?? "nezuko",
-        task: options.task,
-        provider: adapter.id,
-        model: result.ok ? result.model : model,
-        ok: result.ok,
-        statusCode: result.ok ? null : result.status,
-        reason: result.ok ? "" : result.reason,
-        latencyMs: result.latencyMs,
-        promptTokens: result.ok ? (result.usage?.promptTokens ?? null) : null,
-        completionTokens: result.ok ? (result.usage?.completionTokens ?? null) : null,
-        totalTokens: result.ok ? (result.usage?.totalTokens ?? null) : null,
-        requestId: options.requestId ?? null,
-      });
+      // Off the critical path: the reply never waits on analytics, and any
+      // failure is counted rather than becoming an unhandled rejection.
+      recordInBackground(() =>
+        recordAiUsageEvent({
+          surface: options.surface ?? "storefront",
+          agent: options.agent ?? "nezuko",
+          task: options.task,
+          provider: adapter.id,
+          model: result.ok ? result.model : model,
+          ok: result.ok,
+          statusCode: result.ok ? null : result.status,
+          reason: result.ok ? "" : result.reason,
+          latencyMs: result.latencyMs,
+          promptTokens: result.ok ? (result.usage?.promptTokens ?? null) : null,
+          completionTokens: result.ok ? (result.usage?.completionTokens ?? null) : null,
+          totalTokens: result.ok ? (result.usage?.totalTokens ?? null) : null,
+          requestId: options.requestId ?? null,
+        }),
+      );
+
+      // The caller gave up while the provider was answering: do not report a
+      // reply as delivered, and do not persist it.
+      if (options.signal?.aborted) {
+        stop = "cancelled";
+        break providers;
+      }
 
       if (result.ok) {
+        // Nothing streamed (no streaming, or the provider answered with plain
+        // JSON): deliver the whole reply once so the customer still sees it.
+        if (emit && !streamedAny) emit(result.content);
         entry.consecutiveFailures = 0;
         entry.lastSuccessAt = Date.now();
         entry.totalLatencyMs += result.latencyMs;
+        if (streamedAny) metrics.streamedReplies += 1;
         return {
           ok: true,
           content: result.content,
@@ -388,21 +485,41 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
           latencyMs: Date.now() - startedAll,
           reason: "",
           attempts,
+          streamed: streamedAny,
         };
+      }
+
+      if (options.signal?.aborted || result.reason === "cancelled by caller") {
+        stop = "cancelled";
+        break providers;
       }
 
       entry.errors += 1;
       entry.consecutiveFailures += 1;
       entry.lastError = result.reason;
       entry.lastFailureAt = Date.now();
+      if (result.reason.startsWith("timed out")) metrics.timeouts += 1;
 
-      // Only retry when the provider said the failure was transient, and only
-      // once more. A 401 or 404 will never succeed on retry.
-      if (!result.retryable || attempt === MAX_ATTEMPTS_PER_PROVIDER) break;
-      const wait = result.retryAfterMs ?? BASE_BACKOFF_MS * attempt;
-      await sleep(Math.min(wait, 2_500));
+      if (streamedAny) {
+        stop = "stream-broken";
+        break providers;
+      }
+
+      // Retry only transient failures, once, within budget. Permanent errors
+      // (401, 403, 404) go straight to the next provider.
+      const decision = decideRetry({
+        kind: result.retryable ? classifyHttpStatus(result.status ?? 0) : "bad_request",
+        attempt,
+        maxAttempts: MAX_ATTEMPTS_PER_PROVIDER,
+        retryAfterMs: result.retryAfterMs ?? null,
+        remainingBudgetMs: budgetMs - (Date.now() - startedAll),
+      });
+      if (!decision.retry) break;
+      await sleep(decision.waitMs);
     }
   }
+
+  if (stop === "cancelled") return cancelledResult(streamedAny);
 
   return {
     ok: false,
@@ -412,12 +529,31 @@ export async function runAiTask(options: AiRunOptions): Promise<AiRunResult> {
     usage: null,
     latencyMs: Date.now() - startedAll,
     reason:
-      "NEZUKO is temporarily unavailable — no free AI provider could answer. Please try again shortly, or order on WhatsApp.",
+      stop === "stream-broken"
+        ? "NEZUKO's reply was interrupted. Please try again, or order on WhatsApp."
+        : "NEZUKO is temporarily unavailable — no free AI provider could answer. Please try again shortly, or order on WhatsApp.",
     attempts,
+    streamed: streamedAny,
   };
 }
 
-/** True when at least one free, configured provider exists. */
+/**
+ * The provider and model that a chat request would use right now: the first
+ * eligible adapter in routing order. Free-only and circuit state are applied.
+ */
+export function describeActiveRoute(task: TaskKind = "chat"): {
+  provider: ProviderId | null;
+  model: string | null;
+  streaming: boolean;
+} {
+  for (const adapter of orderProviders(task)) {
+    if (adapter.paid || !adapter.isConfigured() || isCircuitOpen(adapter.id)) continue;
+    const model = adapter.models[task] ?? adapter.models.chat;
+    if (model) return { provider: adapter.id, model, streaming: adapter.streaming };
+  }
+  return { provider: null, model: null, streaming: false };
+}
+
 export function isAssistantModelConfigured(): boolean {
   return ALL_ADAPTERS.some((adapter) => !adapter.paid && adapter.isConfigured());
 }
@@ -428,11 +564,15 @@ export function describeEngine(): {
   freeOnly: boolean;
   providers: ProviderHealthView[];
   usage: ReturnType<typeof getUsageSnapshot>;
+  metrics: ReturnType<typeof getEngineMetrics>;
+  activeRoute: ReturnType<typeof describeActiveRoute>;
 } {
   return {
     configured: isAssistantModelConfigured(),
     freeOnly: process.env.AI_ALLOW_PAID !== "true",
     providers: getProviderHealth(),
     usage: getUsageSnapshot(),
+    metrics: getEngineMetrics(),
+    activeRoute: describeActiveRoute("chat"),
   };
 }

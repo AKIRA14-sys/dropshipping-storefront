@@ -207,6 +207,9 @@ describe("provider usage analytics", () => {
 
     expect(result.ok).toBe(true);
     expect(result.content).toBe("still here");
+    // Analytics is off the critical path now, so the failure is reported after
+    // the reply resolves. Flush one macrotask before checking the report.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(errorSpy).toHaveBeenCalled();
   });
 });

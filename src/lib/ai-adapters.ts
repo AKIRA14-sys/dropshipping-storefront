@@ -1,5 +1,7 @@
 import "server-only";
 
+import { SseParser, parseChatDelta } from "@/lib/ai-stream";
+
 /**
  * NEXTVO provider adapters.
  *
@@ -34,6 +36,10 @@ export interface AdapterRequest {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  /** Aborts the call (client disconnected, or the caller gave up). */
+  signal?: AbortSignal;
+  /** When set, the adapter streams and calls this with each text delta. */
+  onDelta?: (text: string) => void;
   /** JSON schema name when the caller wants structured output. */
   jsonSchema?: { name: string; schema: Record<string, unknown> };
 }
@@ -72,6 +78,8 @@ export interface ProviderAdapter {
   isConfigured: () => boolean;
   /** Key-free fingerprint for diagnostics. */
   fingerprint: () => string | null;
+  /** True when `call` can stream deltas through `onDelta`. */
+  streaming: boolean;
   call: (request: AdapterRequest) => Promise<AdapterResult>;
 }
 
@@ -118,10 +126,15 @@ function classifyStatus(status: number, retryAfterHeader: string | null): Adapte
 }
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const MAX_CONTENT_CHARS = 4000;
 
 /**
  * OpenAI-compatible chat completions. NVIDIA, OpenRouter and Groq all speak it,
  * so they share this implementation and differ only in URL, key and headers.
+ *
+ * With `request.onDelta` the call streams (SSE). The timeout covers the whole
+ * reply, and `request.signal` cancels it at once. A provider that ignores
+ * `stream: true` and answers with plain JSON still works: the JSON path is kept.
  */
 async function openAiCompatibleCall(
   args: {
@@ -134,8 +147,18 @@ async function openAiCompatibleCall(
   request: AdapterRequest,
 ): Promise<AdapterResult> {
   const started = Date.now();
+  const budget = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), request.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, budget);
+  const onCallerAbort = () => controller.abort();
+  if (request.signal?.aborted) controller.abort();
+  else request.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  const streaming = typeof request.onDelta === "function";
 
   try {
     const body: Record<string, unknown> = {
@@ -143,7 +166,7 @@ async function openAiCompatibleCall(
       messages: request.messages,
       temperature: request.temperature ?? 0.4,
       max_tokens: request.maxTokens ?? 400,
-      stream: false,
+      stream: streaming,
     };
     if (args.jsonMode) body.response_format = { type: "json_object" };
 
@@ -151,7 +174,7 @@ async function openAiCompatibleCall(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Accept: "application/json",
+        Accept: streaming ? "text/event-stream" : "application/json",
         Authorization: `Bearer ${args.apiKey}`,
         ...args.extraHeaders,
       },
@@ -159,10 +182,9 @@ async function openAiCompatibleCall(
       signal: controller.signal,
     });
 
-    const latencyMs = Date.now() - started;
-    const raw = await response.text().catch(() => "");
-
     if (!response.ok) {
+      const raw = await response.text().catch(() => "");
+      const latencyMs = Date.now() - started;
       const failure = classifyStatus(response.status, response.headers.get("retry-after"));
       console.error(`[ai:${args.providerLabel}] request failed`, response.status, request.model);
       return {
@@ -172,6 +194,24 @@ async function openAiCompatibleCall(
       };
     }
 
+    const isStream = streaming && (response.headers.get("content-type") ?? "").includes("text/event-stream");
+    if (isStream && response.body) {
+      const streamed = await readChatStream(response.body, request.onDelta as (t: string) => void);
+      const latencyMs = Date.now() - started;
+      if (!streamed.content.trim()) {
+        return { ok: false, status: response.status, reason: "empty stream", retryable: true, latencyMs };
+      }
+      return {
+        ok: true,
+        content: streamed.content.trim().slice(0, MAX_CONTENT_CHARS),
+        model: request.model,
+        usage: null,
+        latencyMs,
+      };
+    }
+
+    const raw = await response.text().catch(() => "");
+    const latencyMs = Date.now() - started;
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(raw) as Record<string, unknown>;
@@ -190,26 +230,79 @@ async function openAiCompatibleCall(
 
     return {
       ok: true,
-      content: content.trim().slice(0, 4000),
+      content: content.trim().slice(0, MAX_CONTENT_CHARS),
       model: resolvedModel,
       usage: usageOf(payload.usage),
       latencyMs,
     };
   } catch (error) {
     const latencyMs = Date.now() - started;
+    if (request.signal?.aborted) {
+      return { ok: false, status: 0, reason: "cancelled by caller", retryable: false, latencyMs };
+    }
+    if (timedOut) {
+      return { ok: false, status: 0, reason: `timed out after ${budget / 1000}s`, retryable: true, latencyMs };
+    }
     const aborted = error instanceof Error && error.name === "AbortError";
     return {
       ok: false,
       status: 0,
-      reason: aborted
-        ? `timed out after ${(request.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000}s`
-        : "network error",
-      retryable: true,
+      reason: aborted ? "stream aborted" : "network error",
+      retryable: !aborted,
       latencyMs,
     };
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(timer);
+    request.signal?.removeEventListener("abort", onCallerAbort);
   }
+}
+
+/**
+ * Reads an SSE chat stream to completion. Chunks can split anywhere, so the
+ * parser buffers until a full event arrives. Stops at [DONE], at finish_reason,
+ * or once the reply reaches the size cap.
+ */
+async function readChatStream(
+  body: ReadableStream<Uint8Array>,
+  onDelta: (text: string) => void,
+): Promise<{ content: string }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const parser = new SseParser();
+  let content = "";
+  let finished = false;
+
+  const consume = (events: string[]) => {
+    for (const data of events) {
+      if (finished) return;
+      const delta = parseChatDelta(data);
+      if (delta.text) {
+        const room = MAX_CONTENT_CHARS - content.length;
+        const piece = delta.text.slice(0, Math.max(0, room));
+        content += piece;
+        if (piece) onDelta(piece);
+        if (content.length >= MAX_CONTENT_CHARS) finished = true;
+      }
+      if (delta.done) finished = true;
+    }
+  };
+
+  try {
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      consume(parser.push(decoder.decode(value, { stream: true })));
+    }
+    if (!finished) {
+      consume(parser.push(decoder.decode()));
+      consume(parser.end());
+    }
+  } finally {
+    // Release the connection when we stop early (cap reached, or a finish).
+    if (finished) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  return { content };
 }
 
 /* ------------------------------------------------------------------ NVIDIA */
@@ -243,6 +336,7 @@ export const nvidiaAdapter: ProviderAdapter = {
   id: "nvidia",
   label: "NVIDIA NIM",
   paid: env("AI_ALLOW_PAID") === "true",
+  streaming: true,
   // Getters, not values: a server that reads config lazily must not freeze env
   // at import time, and this keeps the adapter testable.
   get baseUrl() {
@@ -266,6 +360,7 @@ export const openRouterAdapter: ProviderAdapter = {
   id: "openrouter",
   label: "OpenRouter (free router)",
   paid: false, // openrouter/free only ever routes to free models.
+  streaming: true,
   baseUrl: "https://openrouter.ai/api/v1",
   get models() {
     // The Free Models Router picks a free model per request and reports which
@@ -311,6 +406,7 @@ export const groqAdapter: ProviderAdapter = {
   id: "groq",
   label: "Groq (disabled)",
   paid: env("AI_ENABLE_GROQ") !== "true",
+  streaming: true,
   baseUrl: "https://api.groq.com/openai/v1",
   get models() {
     const model = env("GROQ_MODEL") || "llama-3.3-70b-versatile";
@@ -438,6 +534,7 @@ export const geminiAdapter: ProviderAdapter = {
   id: "gemini",
   label: "Google Gemini",
   paid: false, // free-tier models only; see models below.
+  streaming: false, // Gemini path is non-streaming; engine emits one delta.
   get baseUrl() {
     return (env("GEMINI_BASE_URL") || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
   },

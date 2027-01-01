@@ -12,6 +12,7 @@ import { naira } from "@/lib/ai-assistant";
 import { productCanPreorder, productDisplayPrice, productHasStock, productIsPreorder } from "@/lib/catalog-helpers";
 import { matchShippingZone } from "@/lib/shipping";
 import { runAssistantModel } from "@/lib/ai-provider";
+import { ReplyGate } from "@/lib/ai-stream";
 import type { AiChatTurn, AiProductCard, AiProfile } from "@/types/ai-assistant";
 import type { Product } from "@/types/product";
 import type { StoreSettings } from "@/types/store-settings";
@@ -444,7 +445,13 @@ export async function answerAsNezuko(
   context: AssistantContext,
   message: string,
   turns: AiChatTurn[],
-  options: { requestId?: string } = {},
+  options: {
+    requestId?: string;
+    /** Receives guarded text as it streams. Only safe sentences are sent. */
+    onDelta?: (text: string) => void;
+    /** Cancels the model call when the customer leaves. */
+    signal?: AbortSignal;
+  } = {},
 ): Promise<AssistantAnswer> {
   const trimmed = message.trim().slice(0, 600);
   const searched = searchProducts(context.products, trimmed, 6);
@@ -456,13 +463,25 @@ export async function answerAsNezuko(
 
   const local = localAnswer(context, trimmed, turns);
 
+  // Stream only sentences the guard has already accepted. The final guarded
+  // reply below stays authoritative.
+  const gate = options.onDelta
+    ? new ReplyGate((text) => guardReply(text, context).blocked)
+    : null;
+  const onDelta = options.onDelta && gate
+    ? (delta: string) => {
+        const safe = gate.push(delta);
+        if (safe) options.onDelta?.(safe);
+      }
+    : undefined;
+
   const modelReply = await runAssistantModel(
     [
       { role: "system", content: buildSystemPrompt(context, cardSlugs) },
       ...turns.slice(-8).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 800) })),
       { role: "user", content: trimmed },
     ],
-    { requestId: options.requestId },
+    { requestId: options.requestId, onDelta, signal: options.signal },
   );
 
   if (!modelReply) return local;

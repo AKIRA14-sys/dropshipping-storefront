@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCatalog } from "@/lib/products";
-import {
-  isAllowedCandidateUrl,
-  MAX_CANDIDATE_IMAGE_BYTES,
-  runVisualSearch,
-} from "@/lib/visual-search-pipeline";
-import { detectImageType, MAX_UPLOAD_BYTES } from "@/lib/visual-upload";
+import type { Product } from "@/types/product";
+import { embedImages, siglipConfigFromEnv } from "@/lib/siglip-client";
+import { searchEmbeddings } from "@/lib/image-embedding-store";
+import { fetchStorageImage } from "@/lib/supabase-storage";
+import { runVisualSearch } from "@/lib/visual-search-pipeline";
+import { MAX_UPLOAD_BYTES } from "@/lib/visual-upload";
 import { visionModelChain } from "@/lib/visual-vision";
 
 export const runtime = "nodejs";
@@ -15,7 +15,6 @@ export const maxDuration = 60;
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 const RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT = 12;
-const CANDIDATE_FETCH_TIMEOUT_MS = 3_000;
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
 /** Per-instance fixed-window limit. Serverless instances do not share it, so it is a brake, not a quota. */
@@ -37,25 +36,33 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
-async function fetchCandidateImage(
-  url: string,
-): Promise<{ bytes: Uint8Array; type: "jpeg" | "png" | "webp" } | null> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
-  if (!supabaseUrl || !isAllowedCandidateUrl(url, supabaseUrl)) return null;
-  try {
-    const response = await fetch(url, {
-      redirect: "error",
-      cache: "force-cache",
-      signal: AbortSignal.timeout(CANDIDATE_FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    if (buffer.length === 0 || buffer.length > MAX_CANDIDATE_IMAGE_BYTES) return null;
-    const type = detectImageType(buffer);
-    return type ? { bytes: buffer, type } : null;
-  } catch {
-    return null;
+/**
+ * Embedding shortlist: SigLIP 2 embeds the customer photo, pgvector returns the nearest catalogue
+ * images, and only products in the eligible catalogue are kept. Returns null when embeddings are
+ * not configured or the index has no answer, so the vision shortlist runs instead.
+ */
+async function embeddingShortlist(
+  photo: Uint8Array,
+  type: "jpeg" | "png" | "webp",
+  products: Product[],
+): Promise<Product[] | null> {
+  const config = siglipConfigFromEnv();
+  if (!config) return null;
+  const embedded = await embedImages(config, [{ bytes: photo, type }]);
+  if (!embedded.ok) return null;
+  const search = await searchEmbeddings(embedded.vectors[0], 12);
+  if (!search.ok) return null;
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const picked: Product[] = [];
+  for (const match of search.matches) {
+    const product = byId.get(match.productId);
+    if (product && !picked.includes(product)) picked.push(product);
   }
+  return picked.length > 0 ? picked : null;
+}
+
+function fetchCandidateImage(url: string) {
+  return fetchStorageImage(url, { supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "" });
 }
 
 export async function POST(request: Request) {
@@ -118,6 +125,7 @@ export async function POST(request: Request) {
       chain,
       products: catalog.products,
       fetchCandidateImage,
+      embeddingShortlist: (photo, type) => embeddingShortlist(photo, type, catalog.products),
     });
     const status = result.status === "invalid" ? 400 : 200;
     return json(result, status);

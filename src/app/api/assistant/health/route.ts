@@ -5,6 +5,7 @@ import { getAiSettingsRaw } from "@/lib/ai-profile-server";
 import { getStoreSettings } from "@/lib/store-settings-server";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import { speechRecognitionMode } from "@/lib/speech-to-text";
+import { analyticsSink } from "@/lib/ai-stream";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,10 +37,14 @@ export async function GET(request: Request) {
     model: string | null;
     reason: string;
     latencyMs: number;
+    firstTokenMs: number | null;
+    streamed: boolean;
   } | null = null;
   if (wantsProbe && engine.configured) {
     // Imported lazily so a plain health check never spends a request.
     const { runAiTask } = await import("@/lib/ai-engine");
+    let firstTokenMs: number | null = null;
+    const started = Date.now();
     const result = await runAiTask({
       task: "fast",
       messages: [
@@ -48,8 +53,11 @@ export async function GET(request: Request) {
       ],
       maxTokens: 12,
       temperature: 0,
-      timeoutMs: 15_000,
+      timeoutMs: 12_000,
       purpose: "health-probe",
+      onDelta: () => {
+        if (firstTokenMs === null) firstTokenMs = Date.now() - started;
+      },
     });
     probe = {
       ok: result.ok,
@@ -57,8 +65,12 @@ export async function GET(request: Request) {
       model: result.model,
       reason: result.ok ? `answered in ${result.latencyMs}ms` : result.reason,
       latencyMs: result.latencyMs,
+      firstTokenMs,
+      streamed: Boolean(result.streamed),
     };
   }
+
+  const database = await probeDatabase();
 
   const freeConfigured = engine.providers.filter((provider) => provider.configured && !provider.paid);
 
@@ -78,11 +90,34 @@ export async function GET(request: Request) {
         databaseConnected: Boolean(admin),
         migration011Applied: Boolean(aiRow && "ai_assistant_enabled" in aiRow),
       },
+      database,
       engine: {
         configured: engine.configured,
         freeOnly: engine.freeOnly,
-        providers: engine.providers,
+        activeRoute: engine.activeRoute,
+        providers: engine.providers.map(({ keyFingerprint: _omit, ...provider }) => ({
+          ...provider,
+          configured: provider.configured,
+        })),
         usage: engine.usage,
+        metrics: {
+          fallbacks: engine.metrics.fallbacks,
+          streamedReplies: engine.metrics.streamedReplies,
+          cancelled: engine.metrics.cancelled,
+          timeouts: engine.metrics.timeouts,
+          lastFirstTokenMs: engine.metrics.lastFirstTokenMs,
+        },
+        streaming: {
+          transport: "ndjson",
+          endpoint: "POST /api/assistant with { action: \"chat\", stream: true }",
+          providers: engine.providers.filter((provider) => provider.streaming).map((provider) => provider.id),
+          activeRouteStreams: engine.activeRoute.streaming,
+          timeoutBudgetsMs: { fast: "8000-12000", chat: "12000-15000", reasoning: 20000, vision: 20000 },
+        },
+        backgroundWrites: {
+          failures: analyticsSink.failures,
+          lastErrorName: analyticsSink.lastError,
+        },
       },
       voice: {
         ttsProvider: "fish-audio",
@@ -97,4 +132,22 @@ export async function GET(request: Request) {
     },
     { headers: { "Cache-Control": "no-store" } },
   );
+}
+
+/** Real round trip to the database, bounded to 3s. Reports a reason code only. */
+async function probeDatabase(): Promise<{ configured: boolean; ok: boolean; latencyMs: number | null; reason: string }> {
+  const admin = getSupabaseAdminClient();
+  if (!admin) return { configured: false, ok: false, latencyMs: null, reason: "not configured" };
+  const started = Date.now();
+  try {
+    const query = admin.from("store_settings").select("id").limit(1).then(({ error }) => error);
+    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 3_000));
+    const outcome = await Promise.race([query, timeout]);
+    const latencyMs = Date.now() - started;
+    if (outcome === "timeout") return { configured: true, ok: false, latencyMs, reason: "timed out after 3s" };
+    if (outcome) return { configured: true, ok: false, latencyMs, reason: "query failed" };
+    return { configured: true, ok: true, latencyMs, reason: "ok" };
+  } catch {
+    return { configured: true, ok: false, latencyMs: Date.now() - started, reason: "query threw" };
+  }
 }

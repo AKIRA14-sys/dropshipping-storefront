@@ -18,6 +18,7 @@ import {
 } from "@/lib/ai-profile-server";
 import { sanitizeProfilePatch, settingsFromStore } from "@/lib/ai-profile";
 import { birthdayGreeting, answerAsNezuko } from "@/lib/ai-respond";
+import { recordInBackground } from "@/lib/ai-stream";
 import { productToCard, type AssistantContext } from "@/lib/ai-context";
 import { buildProductContext } from "@/lib/ai-product-context";
 import { searchCatalog, type CatalogSearchFilters, type CatalogSearchSort } from "@/lib/ai-catalog-search";
@@ -144,8 +145,10 @@ async function runChatCore(args: {
   body: AssistantBody;
   message: string;
   history: AiChatTurn[];
+  onDelta?: (text: string) => void;
+  signal?: AbortSignal;
 }): Promise<ChatCore> {
-  const { storeSettings, ai, profile, zones, products, body, message, history } = args;
+  const { storeSettings, ai, profile, zones, products, body, message, history, onDelta, signal } = args;
 
   // Hard block (Part 7): NEZUKO never checkouts, orders, pays or purchases.
   if (isBlockedCheckoutIntent(message)) {
@@ -183,7 +186,11 @@ async function runChatCore(args: {
       productSlug: slug || undefined,
     },
   };
-  const answer = await answerAsNezuko(context, message, history, { requestId: crypto.randomUUID() });
+  const answer = await answerAsNezuko(context, message, history, {
+    requestId: crypto.randomUUID(),
+    onDelta,
+    signal,
+  });
   return {
     reply: answer.reply,
     products: answer.products,
@@ -278,7 +285,7 @@ export async function POST(request: NextRequest) {
   // Without a database (local preview, demo deploy) NEZUKO still answers from
   // real store settings and the catalogue, holding the profile in memory only.
   if (!adminConfigured) {
-    return demoHandler(body, action, deviceToken, ai, storeSettings, user?.id ?? null);
+    return demoHandler(body, action, deviceToken, ai, storeSettings, user?.id ?? null, request);
   }
 
   const profile = await findOrCreateProfile({ deviceToken, userId: user?.id ?? null });
@@ -365,33 +372,60 @@ export async function POST(request: NextRequest) {
   const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
   if (!message) return noStore({ error: "Please type a question." }, 400);
 
-  const history: AiChatTurn[] = Array.isArray(body.history)
-    ? body.history
-        .filter(
-          (turn): turn is AiChatTurn =>
-            Boolean(turn) &&
-            typeof turn === "object" &&
-            ((turn as AiChatTurn).role === "user" || (turn as AiChatTurn).role === "assistant") &&
-            typeof (turn as AiChatTurn).content === "string",
-        )
-        .slice(-8)
-        .map((turn) => ({ role: turn.role, content: turn.content.slice(0, MAX_MESSAGE_CHARS) }))
-    : await loadRecentTurns(profile.id, 8);
+  const run = (onDelta: ((text: string) => void) | undefined, signal: AbortSignal | undefined) =>
+    runDbChat({ storeSettings, ai, profile, body, message, onDelta, signal });
+  if ((body as { stream?: unknown }).stream === true) return streamedChatResponse(request, run);
+  return noStore(await run(undefined, request.signal));
+}
 
-  const [catalog, zones] = await Promise.all([getCatalog(), getActiveShippingZones()]);
+/** Validates the client's history, keeping only user/assistant turns. */
+function sanitizeHistory(raw: unknown[]): AiChatTurn[] {
+  return raw
+    .filter(
+      (turn): turn is AiChatTurn =>
+        Boolean(turn) &&
+        typeof turn === "object" &&
+        ((turn as AiChatTurn).role === "user" || (turn as AiChatTurn).role === "assistant") &&
+        typeof (turn as AiChatTurn).content === "string",
+    )
+    .slice(-8)
+    .map((turn) => ({ role: turn.role, content: turn.content.slice(0, MAX_MESSAGE_CHARS) }));
+}
+
+/**
+ * One chat turn against the database. History, catalogue, shipping zones and
+ * birthday credit are loaded concurrently. Turn saves run after the reply, and
+ * are skipped when the customer has left.
+ */
+async function runDbChat(args: {
+  storeSettings: Awaited<ReturnType<typeof getStoreSettings>>;
+  ai: ReturnType<typeof settingsFromStore>;
+  profile: AiProfile;
+  body: AssistantBody;
+  message: string;
+  onDelta?: (text: string) => void;
+  signal?: AbortSignal;
+}): Promise<Record<string, unknown>> {
+  const { storeSettings, ai, profile, body, message, onDelta, signal } = args;
+  const historyPromise: Promise<AiChatTurn[]> = Array.isArray(body.history)
+    ? Promise.resolve(sanitizeHistory(body.history))
+    : loadRecentTurns(profile.id, 8);
+
+  const [catalog, zones, history] = await Promise.all([getCatalog(), getActiveShippingZones(), historyPromise]);
+  const creditWork = Promise.all([ensureBirthdayCredit(profile, ai), loadActiveCredit(profile.id)]);
+  creditWork.catch(() => undefined);
   const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
 
-  const core = await runChatCore({ storeSettings, ai, profile, zones, products, body, message, history });
+  const core = await runChatCore({ storeSettings, ai, profile, zones, products, body, message, history, onDelta, signal });
 
-  await Promise.all([saveTurn(profile.id, "user", message), saveTurn(profile.id, "assistant", core.reply)]);
-  await touchProfile(profile.id);
+  if (!signal?.aborted) {
+    recordInBackground(() => saveTurn(profile.id, "user", message));
+    recordInBackground(() => saveTurn(profile.id, "assistant", core.reply));
+    recordInBackground(() => touchProfile(profile.id));
+  }
 
-  const [creditResult, credit] = await Promise.all([
-    ensureBirthdayCredit(profile, ai),
-    loadActiveCredit(profile.id),
-  ]);
-
-  return noStore({
+  const [creditResult, credit] = await creditWork;
+  return {
     reply: core.reply,
     products: core.products,
     handoff: core.handoff,
@@ -399,6 +433,62 @@ export async function POST(request: NextRequest) {
     ...(core.cartAction ? { cartAction: core.cartAction } : {}),
     credit: credit ?? creditResult.credit,
     whatsappNumber: storeSettings.whatsappNumber,
+  };
+}
+
+/**
+ * Streams a chat turn as NDJSON: `delta` events while the model writes, then one
+ * `done` event carrying the same payload a non-streaming call returns. The
+ * `done` reply is authoritative: clients replace streamed text with it.
+ * When the customer disconnects, the model call is aborted.
+ */
+function streamedChatResponse(
+  request: Request,
+  run: (onDelta: (text: string) => void, signal: AbortSignal) => Promise<Record<string, unknown>>,
+): Response {
+  const encoder = new TextEncoder();
+  const abort = new AbortController();
+  request.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  let open = true;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: Record<string, unknown>) => {
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          open = false;
+        }
+      };
+      void (async () => {
+        try {
+          const payload = await run((text) => send({ type: "delta", text }), abort.signal);
+          send({ type: "done", ...payload });
+        } catch {
+          send({ type: "error", error: "NEZUKO could not reply just now. Please use WhatsApp below." });
+        } finally {
+          open = false;
+          try {
+            controller.close();
+          } catch {
+            // Already closed by a cancelled reader.
+          }
+        }
+      })();
+    },
+    cancel() {
+      open = false;
+      abort.abort();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Accel-Buffering": "no",
+    },
   });
 }
 
@@ -422,6 +512,7 @@ async function demoHandler(
   ai: ReturnType<typeof settingsFromStore>,
   storeSettings: Awaited<ReturnType<typeof getStoreSettings>>,
   userId: string | null,
+  request: Request,
 ) {
   let profile = demoFindOrCreate(deviceToken, userId);
 
@@ -512,15 +603,25 @@ async function demoHandler(
   const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
   if (!message) return noStore({ error: "Please type a question." }, 400);
 
-  const history: AiChatTurn[] = Array.isArray(body.history)
-    ? body.history.filter(
-        (turn): turn is AiChatTurn =>
-          Boolean(turn) &&
-          typeof turn === "object" &&
-          ((turn as AiChatTurn).role === "user" || (turn as AiChatTurn).role === "assistant") &&
-          typeof (turn as AiChatTurn).content === "string",
-      )
-    : demoRecentTurns(deviceToken);
+  const run = (onDelta: ((text: string) => void) | undefined, signal: AbortSignal | undefined) =>
+    runDemoChat({ storeSettings, ai, profile, deviceToken, body, message, onDelta, signal });
+  if ((body as { stream?: unknown }).stream === true) return streamedChatResponse(request, run);
+  return noStore(await run(undefined, request.signal));
+}
+
+
+async function runDemoChat(args: {
+  storeSettings: Awaited<ReturnType<typeof getStoreSettings>>;
+  ai: ReturnType<typeof settingsFromStore>;
+  profile: AiProfile | null;
+  deviceToken: string;
+  body: AssistantBody;
+  message: string;
+  onDelta?: (text: string) => void;
+  signal?: AbortSignal;
+}): Promise<Record<string, unknown>> {
+  const { storeSettings, ai, profile, deviceToken, body, message, onDelta, signal } = args;
+  const history = Array.isArray(body.history) ? sanitizeHistory(body.history) : demoRecentTurns(deviceToken);
 
   const [catalog, zones] = await Promise.all([getCatalog(), getActiveShippingZones()]);
   const products = catalog.state === "ready" || catalog.state === "empty" ? catalog.products : [];
@@ -531,15 +632,19 @@ async function demoHandler(
     profile,
     zones,
     products,
-    body: body as AssistantBody,
+    body,
     message,
     history: history.slice(-8),
+    onDelta,
+    signal,
   });
 
-  demoSaveTurn(deviceToken, "user", message);
-  demoSaveTurn(deviceToken, "assistant", core.reply);
+  if (!signal?.aborted) {
+    demoSaveTurn(deviceToken, "user", message);
+    demoSaveTurn(deviceToken, "assistant", core.reply);
+  }
 
-  return noStore({
+  return {
     reply: core.reply,
     products: core.products,
     handoff: core.handoff,
@@ -547,5 +652,5 @@ async function demoHandler(
     ...(core.cartAction ? { cartAction: core.cartAction } : {}),
     credit: demoActiveCredit(deviceToken),
     whatsappNumber: storeSettings.whatsappNumber,
-  });
+  };
 }
