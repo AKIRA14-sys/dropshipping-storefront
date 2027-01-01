@@ -1,5 +1,6 @@
 "use client";
 
+import { requestChatStream } from "@/lib/assistant-chat-stream";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -103,6 +104,11 @@ export function NezukoPanel({
   const [productInfo, setProductInfo] = useState<ProductPageInfo | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingCartAction | null>(null);
   const [lastQuery, setLastQuery] = useState("");
+  const [liveId, setLiveId] = useState<string | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
+  // Leaving the page (or closing the panel) cancels any reply still streaming.
+  useEffect(() => () => chatAbortRef.current?.abort(), []);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const productSlug = useMemo(() => {
@@ -229,20 +235,50 @@ export function NezukoPanel({
     }
 
     setLastQuery(clean);
-    const { ok, json } = await post({
-      action: "chat",
-      message: clean,
-      history,
-      page: pathname ?? "/",
-      productSlug,
-      cartItems: cartItems.map((line) => ({
-        productId: line.product.id,
-        variantId: line.variantId ?? null,
-        quantity: line.quantity,
-      })),
-    });
+    // Live reply: deltas stream into one bubble. The `done` payload replaces the
+    // streamed text, so the final text is always the server's guarded reply.
+    const liveId = `a-${Date.now()}`;
+    let streamedAny = false;
+    const controller = new AbortController();
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = controller;
 
-    if (!ok || !json) {
+    const result = await requestChatStream(
+      {
+        message: clean,
+        history,
+        page: pathname ?? "/",
+        productSlug,
+        deviceToken: deviceToken || readAssistantDeviceToken(),
+        cartItems: cartItems.map((line) => ({
+          productId: line.product.id,
+          variantId: line.variantId ?? null,
+          quantity: line.quantity,
+        })),
+      },
+      {
+        signal: controller.signal,
+        onDelta: (text) => {
+          if (!streamedAny) {
+            streamedAny = true;
+            setLiveId(liveId);
+            setBubbles((prev) => [...prev, { id: liveId, role: "assistant", content: text }]);
+          } else {
+            setBubbles((prev) =>
+              prev.map((bubble) => (bubble.id === liveId ? { ...bubble, content: bubble.content + text } : bubble)),
+            );
+          }
+        },
+      },
+    ).catch(() => null);
+
+    setLiveId(null);
+    if (chatAbortRef.current === controller) chatAbortRef.current = null;
+    const json = result?.json ?? null;
+
+    if (!result || !result.ok || !json || typeof json.reply !== "string") {
+      // Drop any half-written reply so the customer never keeps a partial answer.
+      if (streamedAny) setBubbles((prev) => prev.filter((bubble) => bubble.id !== liveId));
       setSending(false);
       setError("NEZUKO could not reply just now. Please use WhatsApp below.");
       return;
@@ -261,16 +297,18 @@ export function NezukoPanel({
       setPendingAction(null);
     }
 
-    setBubbles((prev) => [
-      ...prev,
-      {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        content: String(json.reply ?? ""),
-        products: (json.products as AiProductCard[]) ?? [],
-        handoff: Boolean(json.handoff),
-      },
-    ]);
+    const finalBubble: ChatBubble = {
+      id: liveId,
+      role: "assistant",
+      content: String(json.reply ?? ""),
+      products: (json.products as AiProductCard[]) ?? [],
+      handoff: Boolean(json.handoff),
+    };
+    if (streamedAny) {
+      setBubbles((prev) => prev.map((bubble) => (bubble.id === liveId ? finalBubble : bubble)));
+    } else {
+      setBubbles((prev) => [...prev, { ...finalBubble, id: `a-${Date.now()}` }]);
+    }
     if (json.credit) setCredit(json.credit as AiCredit);
     setSending(false);
   }
@@ -616,7 +654,7 @@ export function NezukoPanel({
                     )}
                   </div>
                 ))}
-                {sending && (
+                {sending && !liveId && (
                   <div className="nezuko-bubble assistant nezuko-typing" aria-label="NEZUKO is typing">
                     <span />
                     <span />

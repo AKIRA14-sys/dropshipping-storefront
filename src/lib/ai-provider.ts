@@ -68,6 +68,8 @@ export async function runAssistantModel(
     requestId?: string;
     surface?: "storefront" | "admin" | "system";
     agent?: "nezuko" | "zenitsu" | "system";
+    signal?: AbortSignal;
+    onDelta?: (text: string) => void;
   } = {},
 ): Promise<string | null> {
   const result = await runAiTask({
@@ -80,6 +82,8 @@ export async function runAssistantModel(
     requestId: options.requestId,
     surface: options.surface,
     agent: options.agent,
+    signal: options.signal,
+    onDelta: options.onDelta,
   });
   return result.ok ? result.content : null;
 }

@@ -58,6 +58,9 @@ export function decideRetry(input: {
   remainingBudgetMs: number;
 }): RetryDecision {
   if (!isTransient(input.kind)) return { retry: false, waitMs: 0, reason: `not retryable: ${input.kind}` };
+  // A provider that timed out is slow, not flaky: fail over rather than spend
+  // the remaining budget waiting on it again.
+  if (input.kind === "timeout") return { retry: false, waitMs: 0, reason: "timed out; failing over" };
   if (input.attempt >= input.maxAttempts) return { retry: false, waitMs: 0, reason: "attempts exhausted" };
   const base = 400 * 2 ** (input.attempt - 1);
   const wanted = input.retryAfterMs ?? base;
@@ -177,4 +180,86 @@ function noteFailure(sink: AnalyticsSink, error: unknown) {
   sink.failures += 1;
   sink.lastError = error instanceof Error ? error.name : "unknown";
   console.error(`[ai-analytics] write failed (${sink.lastError}); total failures=${sink.failures}`);
+}
+
+/* ------------------------------------------------------------------ gating */
+
+/**
+ * Streams model text to the customer only once it has passed a safety check.
+ *
+ * The guard (for NEXTVO: no invented naira figures, no supplier names) needs
+ * the text up to a point before that text may be shown. So deltas are held
+ * until a sentence ends, and a sentence is emitted only if the guard passes on
+ * everything up to it. Once the guard blocks, nothing more is emitted. The
+ * caller's final, fully guarded reply is authoritative: clients replace the
+ * streamed text with it when the stream ends.
+ */
+export class ReplyGate {
+  private raw = "";
+  private emitted = "";
+  private halted = false;
+
+  constructor(private readonly blocks: (text: string) => boolean) {}
+
+  /** Returns the text that is safe to show now (possibly empty). */
+  push(delta: string): string {
+    if (this.halted || !delta) return "";
+    this.raw += delta;
+    const cut = lastSentenceEnd(this.raw);
+    if (cut <= this.emitted.length) return "";
+    const candidate = this.raw.slice(0, cut);
+    if (this.blocks(candidate)) {
+      this.halted = true;
+      return "";
+    }
+    const fresh = candidate.slice(this.emitted.length);
+    this.emitted = candidate;
+    return fresh;
+  }
+
+  get emittedText(): string {
+    return this.emitted;
+  }
+}
+
+/** Index just past the last sentence boundary (. ! ? followed by space/end, or a newline). */
+export function lastSentenceEnd(text: string): number {
+  const boundary = /[.!?](?=\s|$)|\n/g;
+  let end = 0;
+  let match: RegExpExecArray | null;
+  while ((match = boundary.exec(text)) !== null) end = match.index + match[0].length;
+  return end;
+}
+
+/* ---------------------------------------------------------- NDJSON (client) */
+
+/** Incremental NDJSON parser used by the browser to read streamed replies. */
+export class NdjsonParser {
+  private buffer = "";
+
+  push(chunk: string): unknown[] {
+    this.buffer += chunk;
+    const events: unknown[] = [];
+    let newline: number;
+    while ((newline = this.buffer.indexOf("\n")) !== -1) {
+      const line = this.buffer.slice(0, newline).trim();
+      this.buffer = this.buffer.slice(newline + 1);
+      if (line) events.push(parseLine(line));
+    }
+    return events;
+  }
+
+  end(): unknown[] {
+    const rest = this.buffer.trim();
+    this.buffer = "";
+    return rest ? [parseLine(rest)] : [];
+  }
+}
+
+function parseLine(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    throw new Error("malformed stream event");
+  }
 }
